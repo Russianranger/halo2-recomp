@@ -246,14 +246,18 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     # libh2setup.so: the first-run setup (SetupActivity.java, app_setup.c) runs the PC importers in-process: the game
     # files from the player's disc image, the Map Pack's maps from its disc (installer/, on installer/posix)
     add_library(h2setup SHARED ${CMAKE_CURRENT_SOURCE_DIR}/app_setup.c ${H2_ROOT}/installer/halo2_import.c
-        ${H2_ROOT}/installer/halo2_mappack.c ${H2_ROOT}/installer/halo2_voices.c ${H2_ROOT}/installer/posix/posix.c)
+        ${H2_ROOT}/installer/halo2_mappack.c ${H2_ROOT}/installer/halo2_voices.c ${H2_ROOT}/installer/posix/posix.c
+        ${H2_ROOT}/installer/halo2_vista.cpp)
+    # Uplift and District must come out byte for byte as on the PC: no fused multiply-add, char signed as there
+    set_source_files_properties(${H2_ROOT}/installer/halo2_vista.cpp PROPERTIES COMPILE_DEFINITIONS "H2_VISTA_LIB=1"
+        COMPILE_OPTIONS "-std=c++17;-O2;-fexceptions;-frtti;-ffp-contract=off;-fsigned-char")
     set_source_files_properties(${H2_ROOT}/installer/halo2_voices.c PROPERTIES COMPILE_DEFINITIONS "wmain=h2_voices_wmain")
     set_source_files_properties(${H2_ROOT}/installer/halo2_import.c PROPERTIES COMPILE_DEFINITIONS "wmain=h2_import_wmain")
     set_source_files_properties(${H2_ROOT}/installer/halo2_mappack.c PROPERTIES COMPILE_DEFINITIONS "wmain=h2_mappack_wmain")
     target_include_directories(h2setup BEFORE PRIVATE ${H2_ROOT}/installer/posix ${H2_ROOT}/installer ${H2_OPENSSL}/include)
     target_compile_definitions(h2setup PRIVATE H2_POSIX_NO_MAIN=1)
     target_compile_options(h2setup PRIVATE -Wall -Wno-unused-function -Wno-deprecated-declarations)
-    target_link_libraries(h2setup PRIVATE OpenSSL::Crypto log)
+    target_link_libraries(h2setup PRIVATE OpenSSL::Crypto log c++_static c++abi)
     target_link_options(h2setup PRIVATE -Wl,--no-undefined)
     if(H2_PGO STREQUAL "record")
         target_sources(main PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/pgo_record.c)

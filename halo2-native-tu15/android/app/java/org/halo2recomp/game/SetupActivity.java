@@ -120,7 +120,7 @@ public class SetupActivity extends Activity {
         mMappackBtn = button("Choose the Map Pack disc image");
         mMappackBtn.setOnClickListener(v -> pick(PICK_MAPPACK));
         col.addView(mMappackBtn);
-        mMappackName = text("Skipped: the game runs without it", 14, 0xFFA0AAB4, false);
+        mMappackName = text("Skipped: it can be added later (settings menu, Game > Add maps)", 14, 0xFFA0AAB4, false);
         col.addView(mMappackName);
 
         mInstall = button("Install");

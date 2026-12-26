@@ -987,7 +987,7 @@ int h2_maps_ask(char *title, size_t tn, char *msg, size_t mn)
 #if defined(_WIN32)
             snprintf(msg, mn, T("The next match is on %s, and you don't have it. You leave the lobby when it starts. Get it from Insignia (Xbox Live, content download) or add it from your own disc, then join again."), s_need);
 #elif defined(__ANDROID__)
-            snprintf(msg, mn, T("The next match is on %s, and you don't have it. You leave the lobby when it starts. The Multiplayer Map Pack disc is added when the game is set up."), s_need);
+            snprintf(msg, mn, T("The next match is on %s, and you don't have it. You leave the lobby when it starts. Add it in the settings menu: Game > Add maps, then join again."), s_need);
 #else
             snprintf(msg, mn, T("The next match is on %s, and you don't have it. You leave the lobby when it starts. Add it from your own disc, then join again."), s_need);
 #endif
@@ -995,8 +995,8 @@ int h2_maps_ask(char *title, size_t tn, char *msg, size_t mn)
         snprintf(title, tn, "%s", T("MAPS YOU DON'T HAVE"));
 #if defined(_WIN32)
         snprintf(msg, mn, T("This server also plays these maps: %s. Get them from Insignia (Xbox Live, content download) or add them from your own disc."), s_lack);
-#elif defined(__ANDROID__)      /* the Map Pack disc is added by the app's first setup */
-        snprintf(msg, mn, T("This server also plays these maps: %s. The Multiplayer Map Pack disc is added when the game is set up."), s_lack);
+#elif defined(__ANDROID__)
+        snprintf(msg, mn, T("This server also plays these maps: %s. You can add them in the settings menu: Game > Add maps."), s_lack);
 #else       /* the content download is a Windows program so far */
         snprintf(msg, mn, T("This server also plays these maps: %s. You can add them from your own disc."), s_lack);
 #endif

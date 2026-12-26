@@ -356,6 +356,27 @@ public class MainActivity extends SDLActivity {
         "Not enough free space for the voices (about 3.5 GB).", "The disc could not be read.",
         "This device has no file picker." };
 
+    /* Add maps (SettingsMenu): MapsActivity's texts, in its T_ order */
+    private static final int REQ_MAPS = 72;
+    private static final String[] MAPS_TEXT = { "Add maps",
+        "Pick the image (.iso or .xiso) of your own Halo 2 Multiplayer Map Pack disc or Halo 2 for Windows Vista disc, a maps "
+        + "ZIP, or a folder that holds the maps. The maps are checked before they are added.",
+        "Choose a disc image or ZIP", "Choose a folder", "Cancel", "Reading the files...", "Adding the maps...",
+        "Building Uplift and District from the Vista disc. This can take several minutes.",
+        "No maps were found there. It has to be the Map Pack disc, the Vista disc, a maps ZIP or a folder of maps.",
+        "Some map files are missing or damaged. Nothing was added.",
+        "Not enough free space for the maps.", "The files could not be read.",
+        "This device has no file picker.", "You already have these maps.", "Not added (damaged, or made by an older version):" };
+
+    void openMaps() {
+        android.content.Intent i = new android.content.Intent(this, MapsActivity.class);
+        String[] t = new String[MAPS_TEXT.length];
+        for (int k = 0; k < t.length; k++) t[k] = tr(MAPS_TEXT[k]);
+        i.putExtra("text", t);
+        i.putExtra("install", nativeInstallDir());
+        startActivityForResult(i, REQ_MAPS);
+    }
+
     void openVoices() {
         android.content.Intent i = new android.content.Intent(this, VoicesActivity.class);
         String[] t = new String[VOICE_TEXT.length];
@@ -368,6 +389,9 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_MAPS && res == RESULT_OK && data != null)        /* the game lists its maps at the start */
+            restartDialog(tr("Maps added:") + " " + data.getStringExtra("maps") + "\n\n"
+                + (data.getStringExtra("left").isEmpty() ? "" : data.getStringExtra("left") + "\n\n") + tr("Restart Halo 2 now to play them?"));
         if (req != REQ_VOICES || res != RESULT_OK || data == null) return;
         int lang = data.getIntExtra("lang", -1);
         if (lang < 0) return;
@@ -623,9 +647,13 @@ public class MainActivity extends SDLActivity {
         try { lang = nativeSettingValue("language"); } catch (Throwable t) { return; }
         if (sLangStart < 0 || lang < 0 || lang == sLangStart || lang == sLangAsked) return;
         sLangAsked = lang;
+        restartDialog(tr("Restart Halo 2 now to use the new language?"));
+    }
+
+    private void restartDialog(String message) {
         android.app.AlertDialog d = dialog(this)
                 .setTitle(tr("RESTART GAME"))
-                .setMessage(tr("Restart Halo 2 now to use the new language?"))
+                .setMessage(message)
                 .setPositiveButton(tr("YES"), (x, w) -> {
                     android.content.Intent i = new android.content.Intent(this, RestartActivity.class);
                     i.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());

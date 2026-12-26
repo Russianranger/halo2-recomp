@@ -97,7 +97,9 @@ struct Mapped {
         p = (const uint8_t *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
         return p != nullptr;
 #else
-        fd = ::open(path.c_str(), O_RDONLY);
+        /* a file already open (Android's file picker): opening its path again is refused, see posix.c */
+        if (!strncmp(path.c_str(), "/proc/self/fd/", 14)) fd = dup(atoi(path.c_str() + 14));
+        else fd = ::open(path.c_str(), O_RDONLY);
         if (fd < 0) return false;
         struct stat st;
         if (fstat(fd, &st)) return false;
@@ -1988,7 +1990,11 @@ int wmain(int argc, wchar_t **argv)
     return main_paths(argc, a);
 }
 #else
+#ifdef H2_VISTA_LIB         /* in the Android app (android/app_setup.c) */
+extern "C" int h2_vista_main(int argc, char **argv)
+#else
 int main(int argc, char **argv)
+#endif
 {
     std::vector<fs::path> a;
     for (int i = 0; i < argc; i++) a.push_back(fs::path(argv[i]));

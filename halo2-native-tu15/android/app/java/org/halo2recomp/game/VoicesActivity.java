@@ -1,22 +1,12 @@
 package org.halo2recomp.game;
 
-import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.util.TypedValue;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import java.io.File;
 
 /* Voice packs (the menu's Game page): the player picks the image of their own Halo 2 disc of another region and
@@ -24,7 +14,7 @@ import java.io.File;
  * Runs in a process of its own (AndroidManifest.xml ":voices"); Cancel ends it, and the unfinished copy with it. The
  * result ("lang", h2_lang.h's index) goes back to MainActivity, which sets the language and offers the restart. Its texts
  * come translated from MainActivity (VOICE_TEXT). */
-public class VoicesActivity extends Activity {
+public class VoicesActivity extends DiscActivity {
     static native int nativeRun(String installDir, int fd, String lang);
     static native String nativeProgress();
 
@@ -38,49 +28,8 @@ public class VoicesActivity extends Activity {
     private String mInstall;
     private Uri mDisc;
     private LinearLayout mChoices;
-    private TextView mStatus, mError;
     private Button mChoose;
-    private ProgressBar mBar;
     private volatile boolean mRunning;
-
-    private int dp(float v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
-    }
-
-    private TextView text(String s, float size, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(4), 0, dp(4));
-        return t;
-    }
-
-    private Button button(String s, Runnable r) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        b.setTextColor(Color.WHITE);
-        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
-        for (int on = 1; on >= 0; on--) {       /* the focused button stands out for a controller */
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(on != 0 ? 0xFF2F7AD0 : 0xFF1E5AA0);
-            g.setCornerRadius(dp(6));
-            g.setStroke(dp(2), on != 0 ? Color.WHITE : 0xFF5AA0E6);
-            bg.addState(on != 0 ? new int[] { android.R.attr.state_focused } : new int[0], g);
-        }
-        b.setBackground(bg);
-        b.setPadding(dp(18), dp(10), dp(18), dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        lp.rightMargin = dp(10);
-        b.setLayoutParams(lp);
-        b.setOnClickListener(v -> r.run());
-        return b;
-    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -89,38 +38,12 @@ public class VoicesActivity extends Activity {
         mInstall = getIntent().getStringExtra("install");
         if (mText == null || mText.length <= T_NO_PICKER || mInstall == null || mInstall.isEmpty()) { finish(); return; }
         System.loadLibrary("h2setup");
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(28), dp(20), dp(28), dp(20));
-        col.addView(text(mText[T_TITLE], 26, Color.WHITE, true));
-        col.addView(text(mText[T_ABOUT], 15, 0xFFC8D2E0, false));
-        LinearLayout row = new LinearLayout(this);
         mChoose = button(mText[T_CHOOSE], this::pick);
-        row.addView(mChoose);
-        row.addView(button(mText[T_CANCEL], this::cancel));
-        col.addView(row);
-        mBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        mBar.setMax(1000);
-        mBar.setVisibility(View.GONE);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18));
-        blp.topMargin = dp(12);
-        col.addView(mBar, blp);
-        mStatus = text("", 15, Color.WHITE, false);
-        col.addView(mStatus);
-        mError = text("", 15, 0xFFFF6E64, true);
-        col.addView(mError);
+        LinearLayout col = build(mText[T_TITLE], mText[T_ABOUT], mChoose, button(mText[T_CANCEL], this::cancel));
         mChoices = new LinearLayout(this);
-        col.addView(mChoices);
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-        col.removeView(mChoices);
         hs.addView(mChoices);
         col.addView(hs);
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF0A1428);
-        sv.setFillViewport(true);
-        sv.addView(col);
-        setContentView(sv);
         mChoose.requestFocus();
     }
 

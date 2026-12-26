@@ -62,6 +62,13 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- Add maps (SettingsMenu): the Map Pack or Vista disc, a maps ZIP or a folder, in a process of its own likewise -->
+        <activity android:name="MapsActivity"
+            android:exported="false"
+            android:process=":maps"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <!-- The language restart (MainActivity.askRestart): its own process, so it outlives the game's -->
         <activity android:name="RestartActivity"
             android:exported="false"

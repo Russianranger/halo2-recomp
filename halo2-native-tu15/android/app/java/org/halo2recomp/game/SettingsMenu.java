@@ -47,7 +47,7 @@ final class SettingsMenu extends Dialog {
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
         { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack" },
-        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "bot" },
+        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "bot" },
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
         { "public_server", "server_address" },
@@ -248,6 +248,9 @@ final class SettingsMenu extends Dialog {
         addAction("voice_pack", "Voice packs",
                 "The campaign's voices in another language, from your own Halo 2 disc of that region (its .iso; about "
                 + "3.5 GB each). The Language setting then uses them.");
+        addAction("add_maps", "Add maps",
+                "More multiplayer maps from your own files: the Map Pack disc, the Halo 2 for Windows Vista disc (Uplift and "
+                + "District), a maps ZIP, or a folder of maps. Your saves and settings stay as they are.");
         addAction("texture_pack", "Hi-res texture pack",
                 TexturePackJob.scale() == 4
                 ? "Downloads the hi-res texture pack from GitHub: the PC's full 4x pack, which this device can show; about "
@@ -509,6 +512,11 @@ final class SettingsMenu extends Dialog {
             for (int i = have > 1 ? 0 : 8; i < 8; i++) if ((have >> i & 1) != 0) b.append(b.length() > 0 ? ", " : "").append(LANG_NAMES[i]);
             return b.length() > 0 ? b.toString() : tr("Add from disc");
         }
+        if (r.key.equals("add_maps")) {
+            int have = 0;
+            try { have = MapsActivity.installed(MainActivity.nativeInstallDir()).size(); } catch (Throwable t) { }
+            return have + " / " + MapsActivity.count();
+        }
         if (r.key.equals("texture_pack"))
             return mPackAsk ? tr("Tap again to stop") : TexturePackJob.status();
         if (r.key.equals("server_address")) {
@@ -562,6 +570,7 @@ final class SettingsMenu extends Dialog {
         if (r.key.equals("server_address")) askServerAddress();
         else if (r.key.equals("touch_layout")) { dismiss(); mAct.openEditor(); }
         else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
+        else if (r.key.equals("add_maps")) { dismiss(); mAct.openMaps(); }
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {
                 if (!mPackAsk) { mPackAsk = true; return; }
