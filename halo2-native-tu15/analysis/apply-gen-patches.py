@@ -1446,3 +1446,72 @@ patch(p66, "loc_00189EFD: ;\n    PUSH32(esp, ebp);\n",
       "hand hook: patch 66")
 patch(p66, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_keys_actions(uint32_t actions, uint32_t mask);\n",
       "void h2_keys_actions(")
+
+# 67. Effects that take one step a picture ran twice as fast at 60 fps (cloth, antennas, lights fading, the light on moving
+#     objects, wind, fog, rain, arcs, zoom and levelling counters, messages kept behind the score list). They ask
+#     src/h2_pace.c for the length of their step; at 30 fps nothing changes. Found with the halo2-decompiled notes.
+_PACE = ("#include <math.h>\n\n/* hand hook: patch 67 (src/h2_pace.c) */\nvoid h2_pace_interval(int refreshes);\n"
+         "void h2_pace_picture(uint32_t refreshes);\nfloat h2_pace(void);\nfloat h2_pace_squared(void);\n"
+         "float h2_pace_walk(void);\nint h2_pace_step(void);\nuint32_t h2_pace_count(uint32_t pictures);\n"
+         "float h2_pace_share(float share);\nuint32_t h2_pace_arc(void);\nvoid h2_pace_cloth_begin(uint32_t slot);\n"
+         "void h2_pace_cloth_end(void);\n")
+def pace(func, *edits):
+    p = find(f"void sub_{func}(void)\n{{")
+    s = p.read_text(encoding="utf-8")
+    a = s.index(f"void sub_{func}(void)\n{{"); b = s.index("\n}\n", a); body = s[a:b]
+    if "h2_pace" in body:
+        print(f"{p.name}: already patched (patch 67, {func})"); return
+    for old, new, count in edits:
+        if body.count(old) != count: sys.exit(f"{p.name}: patch 67: {func}: anchor found {body.count(old)} times: {old!r}")
+        body = body.replace(old, new)
+    s = s[:a] + body + s[b:]
+    if "/* hand hook: patch 67 " not in s:
+        if s.count("#include <math.h>\n") != 1: sys.exit(f"{p.name}: patch 67: no place for the declarations")
+        s = s.replace("#include <math.h>\n", _PACE)
+    p.write_text(s, encoding="utf-8"); print(f"{p.name}: patched (patch 67, {func})")
+def at(label, code): return (f"loc_{label}: ;\n", f"loc_{label}: ;\n    {code}\n", 1)
+
+pace("0012DBF0",    # the frame clock: the console's refreshes for this picture, then the picture's own
+     at("0012DCB1", "h2_pace_interval(SX16(LO16(eax)));"),
+     ("    edx = edx - ebx;\n", "    edx = edx - ebx;\n    h2_pace_picture(edx);\n", 1))
+pace("00118F80",    # cloth
+     ("    PUSH32(esp, 0x00118FD9u); RECOMP_ABI_CALL(0x00119E70u, sub_00119E70); /* call 0x00119E70 */\n",
+      "    h2_pace_cloth_begin(edi);\n"
+      "    PUSH32(esp, 0x00118FD9u); RECOMP_ABI_CALL(0x00119E70u, sub_00119E70); /* call 0x00119E70 */\n", 1),
+     ("    PUSH32(esp, 0x00118FE0u); RECOMP_ABI_CALL(0x0011A820u, sub_0011A820); /* call 0x0011A820 */\n",
+      "    PUSH32(esp, 0x00118FE0u); RECOMP_ABI_CALL(0x0011A820u, sub_0011A820); /* call 0x0011A820 */\n"
+      "    h2_pace_cloth_end();\n", 1))
+pace("001188D0",    # antennas: how much of the way back to rest
+     ("    MEMF(esp + 0x78) = xmm4.f[0]; /* movss */\n",
+      "    xmm4.f[0] = h2_pace_share(xmm4.f[0]);\n    MEMF(esp + 0x78) = xmm4.f[0]; /* movss */\n", 1))
+pace("0004AC20",    # lights and shadows fading: the step makes the fade faster each picture
+     at("0004AC20", "MEMF(esp + 0x10) = MEMF(esp + 0x10) * h2_pace_squared();"))
+pace("0003DFD0",    # the light on moving objects: pictures between two looks, and how far it goes each picture
+     at("0003E06C", "ecx = h2_pace_count(ecx);"),
+     at("0003E22F", "xmm0.f[0] = xmm0.f[0] * h2_pace();"))
+pace("00028560",    # drifting fog turning
+     ("MEMF(edi + 0x3C)", "h2_pace_share(MEMF(edi + 0x3C))", 3))
+pace("000288C0",    # transitions
+     ("xmm0.f[0] * MEMF(0x46A278)", "xmm0.f[0] * (1.0f - h2_pace_share(1.0f - MEMF(0x46A278)))", 1),
+     ("xmm1.f[0] * MEMF(0x46A274)", "xmm1.f[0] * h2_pace_share(MEMF(0x46A274))", 1))
+pace("00038440",    # rain and snow drifting sideways
+     ("    fp_push(MEMF(ecx + 0xA8)); /* fld float */\n", "    fp_push(MEMF(ecx + 0xA8) * h2_pace_walk()); /* fld float */\n", 1))
+pace("000508C0",    # electric arcs that belong to no object
+     ("    PUSH32(esp, 0x3D088889);\n", "    PUSH32(esp, h2_pace_arc());\n", 1))
+pace("000245A0",    # the picture's brightness: looked at every eighth picture
+     at("000245AF", "if (!h2_pace_step()) goto loc_00024659;"),
+     at("0002465F", "if (!h2_pace_step()) goto loc_0002466D;"),
+     ("    MEM32(esi + 0x20) = MEM32(esi + 0x20) + 1;\n", "    MEM32(esi + 0x20) = MEM32(esi + 0x20) + (uint32_t)h2_pace_step();\n", 1))
+_c = "    PUSH32(esp, 0x0013A9E2u); RECOMP_ABI_CALL(0x00219B90u, sub_00219B90); /* call 0x00219B90 */\n"
+_p = find(_c); _s = _p.read_text(encoding="utf-8")
+_f = re.findall(r"\nvoid sub_([0-9A-F]{8})\(void\)\n\{", _s[:_s.index(_c)])[-1]
+pace(_f, (_c, "    if (h2_pace_step()) {   /* the wind of a level */\n" + _c + "    }\n", 1))
+pace("001898A0",    # how long zoom is held, and how long the stick is pushed before the view levels
+     at("00189B99", "if (h2_pace_step())"),
+     ("    eax = (uint32_t)(int32_t)SMEM8(ebp + 0x31);\n    eax++;\n",
+      "    eax = (uint32_t)(int32_t)SMEM8(ebp + 0x31);\n    if (h2_pace_step()) eax++;\n", 1))
+pace("0018A300",    # the view levelling, and a seat's limits moving
+     at("0018A743", "xmm0.f[0] = xmm0.f[0] * h2_pace();"),
+     ("MEMF(0x46A98C)", "MEMF(0x46A98C) * h2_pace()", 1), ("MEMF(0x46A988)", "MEMF(0x46A988) * h2_pace()", 1))
+pace("0025AE69",    # messages kept while the score list is open
+     ("    MEM32(ebx) = MEM32(ebx) + 1;\n", "    MEM32(ebx) = MEM32(ebx) + (uint32_t)h2_pace_step();\n", 1))

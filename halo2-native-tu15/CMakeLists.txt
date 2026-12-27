@@ -81,6 +81,7 @@ set(GAME_SOURCES
     src/h2_keys.c
     src/h2_interp.c
     src/h2_taps.c
+    src/h2_pace.c
     src/h2_buttons.c
     src/h2_button_layout.c
     src/h2_draw_distance.c

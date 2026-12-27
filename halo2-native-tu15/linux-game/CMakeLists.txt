@@ -101,6 +101,7 @@ set(H2_GAME_SOURCES
     ${H2_ROOT}/src/h2_bot_p4.c
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_taps.c
+    ${H2_ROOT}/src/h2_pace.c
     ${H2_ROOT}/src/h2_account.c
     ${H2_ROOT}/src/h2_content.c
     ${H2_ROOT}/src/h2_maps.c
