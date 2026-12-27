@@ -1426,3 +1426,12 @@ patch(p64, "    PUSH32(esp, 0x0001F4C0u); RECOMP_ABI_CALL(0x0001F5A0u, sub_0001F
       "    PUSH32(esp, 0x0001F4C0u); RECOMP_ABI_CALL(0x0001F5A0u, sub_0001F5A0); /* call 0x0001F5A0 */\n"
       "    h2_glyph_written();\n", "hand hook: patch 64")
 patch(p64, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_glyph_written(void);\n", "void h2_glyph_written(void);")
+
+# 65. D3D's vblank DPC (sub_00408E70) acknowledges the interrupt and spins until PMC_INTR_0 shows it down. A thread of its
+#     own took that down, woken for it: 3 ms of spinning in every vblank on a phone, a sixth of the game's processor time
+#     (Retroid Pocket 6, 2026-12-26). The DPC takes it down itself now (kernel_bridge.c xbox_VblankAckNow).
+p65 = find("void sub_00408E70(void)\n")
+patch(p65, "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n",
+      "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n    xbox_VblankAckNow();   /* hand hook: patch 65 */\n",
+      "hand hook: patch 65")
+patch(p65, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_VblankAckNow(void);\n", "void xbox_VblankAckNow(void);")

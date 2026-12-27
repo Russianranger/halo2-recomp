@@ -212,6 +212,7 @@ int vkr_ab_off(void);
  * w-buffer's 1 / w, which the rasterizer interpolates by itself, so w-buffered draws need no shader depth write and
  * the GPU's early depth test works. Nearer is larger: the compares are flipped where the pipelines are made. */
 int vkr_rz(void);
+int vkr_rz_query_ps(void);          /* draws made while pixels are counted write their depth in the pixel shader */
 int vkr_ab_rz_ps(void);             /* VKR_AB_RZ=1 (test): this window writes reversed depth in the pixel shader */
 #define VKR_RZC 0.0009765625f
 #define VKR_RZC_S "0.0009765625"

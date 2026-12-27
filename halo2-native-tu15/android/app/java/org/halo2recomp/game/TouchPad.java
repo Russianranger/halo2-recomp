@@ -726,6 +726,15 @@ final class TouchPad extends View {
             case "BACK": return "\u2212";
             default: return s;
             }
+        case 6:                     /* a Retroid's Retro style: its printed names */
+            switch (s) {
+            case "LT": return "L2";
+            case "RT": return "R2";
+            case "LS": return "L3";
+            case "RS": return "R3";
+            case "BACK": return "SELECT";
+            default: return s;
+            }
         default:
             return s;
         }

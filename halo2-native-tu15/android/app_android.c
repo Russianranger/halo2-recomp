@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <SDL.h>
@@ -67,9 +68,19 @@ extern int g_app_cutscene_fill;      /* app_menu.c: the menu's "Full-screen cuts
  * Set from SDL2's controller type on each button press here. A handheld's built-in pad (Retroid, Odin) reports
  * as an Xbox-style pad, so its prompts are Xbox unless the setting names a style. */
 volatile int32_t g_h2_input_kind = -1;
+/* Retroid handhelds (USB id 2022): their Controller Style setting, Retro or Xbox, chooses which button sends A. It is
+ * the system property persist.sys.gamepad.type (0 Retro, 1 Xbox), read at each press: a style changed from the quick
+ * settings during play shows with the next button. */
+static int32_t retroid_kind(void)
+{
+    char v[PROP_VALUE_MAX] = "";
+    return __system_property_get("persist.sys.gamepad.type", v) > 0 && v[0] == '0' ? 6 : 0;
+}
 static int32_t pad_kind_of(SDL_JoystickID id)
 {
     SDL_GameController *gc = SDL_GameControllerFromInstanceID(id);
+    if (gc && SDL_GameControllerGetVendor(gc) == 0x2022)
+        return retroid_kind();
     switch (gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_UNKNOWN) {
     case SDL_CONTROLLER_TYPE_PS3:
     case SDL_CONTROLLER_TYPE_PS4: return 1;
@@ -350,7 +361,9 @@ int SDL_main(int argc, char **argv)
         return 1;
     }
     for (;;) {
-        if (!SDL_WaitEvent(&e)) continue;
+        /* SDL_WaitEvent looks every millisecond under Android, a thousand wake-ups a second that kept a processor core
+         * from resting (2026-12-26). A controller's buttons and sticks do not come through here. */
+        if (!SDL_PollEvent(&e)) { SDL_Delay(5); continue; }
         switch (e.type) {
         case SDL_QUIT:
             /* _exit, not exit: exit()'s teardown (library destructors, atexit) ran while the game, renderer
@@ -390,6 +403,13 @@ int SDL_main(int argc, char **argv)
             }
             if (e.type == SDL_KEYUP && e.key.keysym.scancode == SDL_SCANCODE_AC_BACK)
                 break;
+            if (e.type == SDL_CONTROLLERDEVICEADDED && g_h2_input_kind < 0) {   /* a handheld's own buttons: before a press */
+                SDL_GameController *gc = SDL_GameControllerOpen(e.cdevice.which);
+                if (gc) {
+                    if (SDL_GameControllerGetVendor(gc) == 0x2022) g_h2_input_kind = retroid_kind();
+                    SDL_GameControllerClose(gc);
+                }
+            }
             if (e.type == SDL_CONTROLLERBUTTONDOWN)
                 g_h2_input_kind = pad_kind_of(e.cbutton.which);     /* button prompts: Match device */
             if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_START) {

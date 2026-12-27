@@ -127,7 +127,7 @@ static Setting s_set[S_ALL] = {
     { "mouse_sens", 100, 25, 500, 25 },
     { "mouse_invert", 0, 0, 1, 1 },
     { "draw_distance", 100, 100, 300, 50 },
-    { "button_prompts", 0, 0, 6, 1 },
+    { "button_prompts", 0, 0, 7, 1 },
     { "smooth_motion", 1, 0, 1, 1 },
     { "anisotropy", 1, 1, 16, 1 },
     { "speakers", 0, 0, 2, 1 },
@@ -152,7 +152,8 @@ static Setting s_set[S_ALL] = {
 int app_menu_value(const char *name);
 #endif
 #include "h2_gyro.h"
-static volatile int s_res_pending;              /* scale x100, 0 = none: made by app_menu_frame */
+void vkr_output_set_scale(float scale);         /* gpu/vk/vk_output.c */
+static volatile int s_res_pending;              /* scale x100000, 0 = none: made by app_menu_frame */
 static volatile int s_hires_pending;            /* 1 off, 2 on: made by app_menu_frame */
 static volatile int s_aniso_pending;            /* the anisotropic filter to set, 1 off .. 16 (app_menu_flip) */
 extern int g_h2_button_prompts;                 /* h2_buttons.c (Android too: issue #53) */
@@ -228,40 +229,42 @@ static int server_address_read(char *out, size_t n)
     return 1;
 }
 
-/* The scale x100 that matches the display: its shorter side (the game runs landscape) over the game's 480 lines,
- * 1x at least and 3x at most (render_scale.c's top). */
-static int match_display_x100(void)
+/* The scale that matches the display: its shorter side (the game runs landscape) over the game's 480 lines, 1x at
+ * least and 3.5x at most (a 1600-line tablet; the automatic resolution steps down where that is too much). Exact, so
+ * the picture has the display's own lines: in whole hundredths an 800-line screen got 797 of them, stretched to 800
+ * (until 2026-12-26). */
+static double match_display(void)
 {
     int h;
 #ifdef __ANDROID__
     SDL_DisplayMode m;
-    if (SDL_GetDesktopDisplayMode(0, &m) != 0 || m.w <= 0 || m.h <= 0) return 100;
+    if (SDL_GetDesktopDisplayMode(0, &m) != 0 || m.w <= 0 || m.h <= 0) return 1.0;
     h = m.w < m.h ? m.w : m.h;
 #else
     /* the desktop: the game window's display (a window smaller than the display still gets the display's
      * sharpness; the presenter scales the frame into the window) */
     const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    if (!m || m->w <= 0 || m->h <= 0) return 100;
+    if (!m || m->w <= 0 || m->h <= 0) return 1.0;
     h = m->w < m->h ? m->w : m->h;
     {   /* H2_MATCH_X100=<scale x100> (test): what "match display" means, whatever the display */
         const char *e = getenv("H2_MATCH_X100");
-        if (e && atoi(e) >= 100) return clampi(atoi(e), 100, 500);
+        if (e && atoi(e) >= 100) return clampi(atoi(e), 100, 500) / 100.0;
     }
 #endif
 #ifdef __ANDROID__
-    return clampi(h * 100 / 480, 100, 300);
+    return clampi(h, 480, 1680) / 480.0;
 #else
-    return clampi(h * 100 / 480, 100, 500);    /* a 4K screen: 4.5x */
+    return clampi(h, 480, 2400) / 480.0;    /* a 4K screen: 4.5x */
 #endif
 }
-static int res_x100(int v) { return v >= 2 ? 100 + (v - 1) * 50 : v ? match_display_x100() : 100; }
+static double res_scale(int v) { return v >= 2 ? 1.0 + (v - 1) * 0.5 : v ? match_display() : 1.0; }
 
 static void apply(int id, int boot)
 {
     int v = s_set[id].value;
     switch (id) {
     case S_RES:
-        if (!boot) s_res_pending = res_x100(v);
+        if (!boot) s_res_pending = (int)(res_scale(v) * 100000.0 + 0.5);
         break;
     case S_HIRES:
         if (boot) texpack_set_active(v);        /* before the first texture */
@@ -410,7 +413,7 @@ void app_menu_boot(void)
         s_set[S_RES].value = atof(getenv("RECOMP_GPU_SCALE")) > 1.0;
     else {
         char v[16];
-        snprintf(v, sizeof v, "%.2f", res_x100(s_set[S_RES].value) / 100.0);
+        snprintf(v, sizeof v, "%.5f", res_scale(s_set[S_RES].value));
         setenv("RECOMP_GPU_SCALE", v, 1);
     }
 #ifdef __ANDROID__
@@ -535,8 +538,11 @@ void app_menu_frame(void)
     int r = s_res_pending;
     if (r) {
         s_res_pending = 0;
-        if (gpu_scale_set_value(r / 100.0f))
-            fprintf(stderr, "[MENU] resolution %.2fx\n", r / 100.0);
+#ifdef __ANDROID__
+        vkr_output_set_scale(r / 100000.0f);
+#endif
+        if (gpu_scale_set_value(r / 100000.0f))
+            fprintf(stderr, "[MENU] resolution %.2fx\n", r / 100000.0);
     }
 }
 
@@ -623,7 +629,7 @@ int app_menu_setting_index(const char *name)
 }
 
 /* the scale "match display" means here (x100) */
-int app_menu_match_display_x100(void) { return match_display_x100(); }
+int app_menu_match_display_x100(void) { return (int)(match_display() * 100.0 + 0.5); }
 
 /* The first-start shader build (linux_menu.c, as the PC's overlay.c pause_on_if(1)): the game waits wherever it is,
  * the intro videos too. Its clock stops, its sound is muted and the pads read neutral until the build is done or the

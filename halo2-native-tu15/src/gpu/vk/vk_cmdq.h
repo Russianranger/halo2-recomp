@@ -80,7 +80,12 @@ VkResult q_QueuePresent(VkQueue q, const VkPresentInfoKHR *pi);
 #include <time.h>
 
 #define VKQ_SIZE (4u << 20)             /* a power of two: some 4,000 draws */
+#ifdef __ANDROID__
+#define VKQ_KICK (24u << 10)            /* a sleeping thread is woken for this much, or a batch's end: 65 times a frame
+                                         * at 8 KB and every pass's end, about 10 so (battery, 2026-12-26) */
+#else
 #define VKQ_KICK (8u << 10)             /* a sleeping thread is woken for this much, or a pass's or batch's end */
+#endif
 enum { Q_PAD, Q_BEGIN, Q_SUBMIT, Q_PUSH, Q_BR, Q_ER, Q_BRP, Q_ERP, Q_BDS, Q_BP, Q_BIB, Q_BVB, Q_VP, Q_SC, Q_BC, Q_SR,
        Q_DRAW, Q_DRAWI, Q_DISP, Q_CA, Q_CCI, Q_CDI, Q_CB, Q_CBI, Q_CIB, Q_CI, Q_BLIT, Q_RES, Q_FILL, Q_BAR, Q_QB, Q_QE,
        Q_QR, Q_TS };
@@ -170,6 +175,12 @@ static inline void q_done_now(void)
     atomic_store_explicit(&vkq.head, vkq.w, memory_order_release);
     q_kick();
 }
+
+#ifdef __ANDROID__
+#define q_done_pass q_done
+#else
+#define q_done_pass q_done_now
+#endif
 
 /* ---- the records ---- */
 typedef struct { VkQueue q; VkDevice dev; VkFence f; VkSemaphore wait, signal; uint64_t serial; VkPipelineStageFlags stage; } QSubmit;
@@ -415,7 +426,7 @@ void VKAPI_CALL q_BeginRendering(VkCommandBuffer c, const VkRenderingInfo *ri)
     if (b->hass) *a = *ri->pStencilAttachment;
     q_done();
 }
-void VKAPI_CALL q_EndRendering(VkCommandBuffer c) { if (!vkq.on) { vkq.er(c); return; } q_put(Q_ER, c, 0); q_done_now(); }
+void VKAPI_CALL q_EndRendering(VkCommandBuffer c) { if (!vkq.on) { vkq.er(c); return; } q_put(Q_ER, c, 0); q_done_pass(); }
 void q_BeginRenderPass(VkCommandBuffer c, const VkRenderPassBeginInfo *bi, VkSubpassContents s)
 {
     QBrp *b;
@@ -425,7 +436,7 @@ void q_BeginRenderPass(VkCommandBuffer c, const VkRenderPassBeginInfo *bi, VkSub
     if (bi->clearValueCount) memcpy(b + 1, bi->pClearValues, bi->clearValueCount * sizeof(VkClearValue));
     q_done();
 }
-void q_EndRenderPass(VkCommandBuffer c) { if (!vkq.on) { vkCmdEndRenderPass(c); return; } q_put(Q_ERP, c, 0); q_done_now(); }
+void q_EndRenderPass(VkCommandBuffer c) { if (!vkq.on) { vkCmdEndRenderPass(c); return; } q_put(Q_ERP, c, 0); q_done_pass(); }
 void q_BindDescriptorSets(VkCommandBuffer c, VkPipelineBindPoint p, VkPipelineLayout l, uint32_t first, uint32_t n,
                           const VkDescriptorSet *s, uint32_t nd, const uint32_t *d)
 {

@@ -848,7 +848,14 @@ static DWORD WINAPI nic_thread(LPVOID unused)
     }
     g_fs_base = tib;
     for (;;) {
-        int n = nvlink_recv(f, sizeof f, 1);
+        /* A millisecond while anything moves; once the network has been quiet for 2 seconds, 5: outside System Link
+         * a thousand wake-ups a second only kept a phone's processor from resting (2026-12-26). */
+        static unsigned seen;
+        static DWORD quiet_since;
+        unsigned moved = s_tx_frames + s_rx_frames + s_irqs;     /* not what others say on the LAN */
+        int n;
+        if (moved != seen || s_rxq_n > 0) { seen = moved; quiet_since = GetTickCount(); }
+        n = nvlink_recv(f, sizeof f, GetTickCount() - quiet_since > 2000 ? 5 : 1);
         uint32_t pending;
         DWORD now = GetTickCount();
         EnterCriticalSection(&s_lock);

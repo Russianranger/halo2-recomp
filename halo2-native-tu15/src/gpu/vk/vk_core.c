@@ -675,11 +675,21 @@ int vkr_rz(void)
     if (on < 0) {
         const char *e = getenv("VKR_RZ");
         /* default on: about 13 ms less GPU a frame at 2x on the onn (Mali-G57) than the shader's depth write */
-        on = (e && (e[0] == '0' || e[0] == '1') ? e[0] == '1' : !push_desc_unsafe()) && vkr.has_d32s8;
-        /* off on Qualcomm's newer drivers: with it an Adreno 740 (512.676.53) counts only part of the pixels of an
-         * occlusion query in about one frame of eight, so lamps and lens flares flashed (Retroid Pocket 6,
-         * 2026-12-24; without it 700 counts of 700 were right). VKR_RZ=1 turns it on there. */
+        on = !(e && e[0] == '0') && vkr.has_d32s8;
         VKR_LOG("%s\n", on ? "reversed float depth (VKR_RZ=0 turns it off)" : "depth from the pixel shader (VKR_RZ off)");
+    }
+    return on;
+}
+/* Qualcomm's newer drivers: an Adreno 740 (512.676.53) counted only part of the pixels of an occlusion query drawn with
+ * the vertices' depth in about one frame of eight, so lamps and lens flares flashed (Retroid Pocket 6, 2026-12-24).
+ * Draws made while pixels are counted write their depth in the shader there; all others keep the faster way (off for
+ * the whole game until 2026-12-26). VKR_RZ_QUERY_PS=0/1 decides it. */
+int vkr_rz_query_ps(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("VKR_RZ_QUERY_PS");
+        on = e && (e[0] == '0' || e[0] == '1') ? e[0] == '1' : push_desc_unsafe();
     }
     return on;
 }

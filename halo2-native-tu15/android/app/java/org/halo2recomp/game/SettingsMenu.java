@@ -172,7 +172,7 @@ final class SettingsMenu extends Dialog {
         case "fov": return r.value + "°" + (r.value == 70 ? tr(" (game's own)") : "");
         case "button_prompts": {    /* h2_buttons.c's numbers; linux_menu.c's names */
             final String[] names = { "Match device", "Xbox", "PlayStation 4", "Switch Pro", "Keyboard",
-                                     "PlayStation 5", "Joy-Con" };
+                                     "PlayStation 5", "Joy-Con", "Retro" };
             return r.value >= 0 && r.value < names.length ? tr(names[r.value]) : "?";
         }
         case "touch_opacity": case "touch_size": case "touch_look": case "gyro_sens": return r.value + "%";
@@ -540,7 +540,7 @@ final class SettingsMenu extends Dialog {
         if (v > r.hi) v = r.lo;                 /* wraps, so one button cycles a setting */
         if (v < r.lo) v = r.hi;
         if (r.key.equals("button_prompts")) {   /* the menu's order (linux_menu.c PROMPT_ORDER), not the numbers' */
-            final int[] order = { 0, 1, 2, 5, 3, 6, 4 };
+            final int[] order = { 0, 1, 7, 2, 5, 3, 6, 4 };
             int at = 0;
             for (int k = 0; k < order.length; k++) if (order[k] == r.value) at = k;
             v = order[(at + dir + order.length) % order.length];

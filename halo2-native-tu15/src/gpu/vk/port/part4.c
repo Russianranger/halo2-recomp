@@ -9,6 +9,8 @@ typedef struct {
 static VolumeTex s_vol[8];
 static int s_nvol;
 
+static VkrQuery *s_q_active;     /* pixels are being counted (part5.c) */
+
 static VkImageView volume_texture(const Nv2aTexture *t, uint32_t format)
 {
     uint32_t d = (uint32_t)gpu_volume_depth(format);
@@ -1984,7 +1986,8 @@ static int xdraw_prepare_impl(const Nv2aSurface *s, const Nv2aXBatch *b)
          * (vsh_hlsl.c), a z-buffered one that tests or writes depth encodes it in the pixel shader (bit 3) */
         key.wbuffer |= 0x10000u;
         if (s_prep_vsh) {
-            if ((key.wbuffer & 1u) && !vkr_ab_rz_ps()) key.wbuffer &= ~1u;
+            /* while pixels are counted: the shader's depth where the driver counts wrong without (vkr_rz) */
+            if ((key.wbuffer & 1u) && !vkr_ab_rz_ps() && !(s_q_active && vkr_rz_query_ps())) key.wbuffer &= ~1u;
             else if (s_cur_depth && rs && (rs->depth_test_enable || rs->depth_write)) {
                 key.wbuffer |= 8u;
                 if (++s_rz_psdepth == 1 || s_rz_psdepth == 1000 || s_rz_psdepth == 100000)
