@@ -1405,6 +1405,12 @@ static DWORD WINAPI srv_thread(void *arg)
             prev = cur; cur = id;
             srv_log("screen %ld (after %ld)\n", id, prev);
             if (id == 6 || id == 13 || id == 14) on_boxes = 0;   /* off the four boxes */
+            /* A match is on, whoever started it: a countdown given up below (30 s in the lobby) that ended in a match
+             * after all left it unmarked, so nothing pressed B after it, and the server stayed on its results for 32
+             * hours, each player who joined told to wait (USA West Slayer, 2026-12-25). */
+            if (id == 231 && ever_lobby && !s_join) {
+                InterlockedExchange(&s_want_start, 0); InterlockedExchange(&s_start_done, 1);
+            }
             if (prev == 6 && id != 30) {
                 /* A on the wrong main menu item: which one it was tells where the cursor is */
                 cursor = id == 20 ? 1 : id == 19 ? 4 : 0;
