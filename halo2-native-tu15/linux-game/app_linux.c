@@ -415,6 +415,11 @@ int main(int argc, char **argv)
      * Android app does: SDL's Vulkan window loads the GPU drivers before the game maps its memory, and
      * libvulkan_radeon landed on host base + 0x80000000, the contiguous window (WSL, 2026-12-14). */
     setenv("RECOMP_EXT_VMA", "1", 0);
+#ifndef H2_BUGCAPTURE
+    /* no high-volume debug lines in a player's log, as h2_release.c does on Windows: 6.9 of 8.3 MB were "draw #" lines
+     * (GitHub issue #67). RECOMP_LOG_VERBOSE=1 in env.txt brings them back. */
+    setenv("RECOMP_LOG_VERBOSE", "0", 0);
+#endif
     /* the keyboard as the pad on port 0 (Enter START, Z/X/C/V A/B/X/Y, WASD + IJKL the sticks, 1/3 the triggers):
      * the keys are the PC game's (keymap.ini, linux_mouse.c: WASD, Space jump, the mouse to aim and fire).
      * A real pad on port 0 keeps working (merged on top); RECOMP_KEYBOARD=0 in env.txt turns it off. */

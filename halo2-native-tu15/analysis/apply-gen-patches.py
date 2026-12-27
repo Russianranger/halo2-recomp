@@ -1435,3 +1435,14 @@ patch(p65, "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n",
       "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n    xbox_VblankAckNow();   /* hand hook: patch 65 */\n",
       "hand hook: patch 65")
 patch(p65, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_VblankAckNow(void);\n", "void xbox_VblankAckNow(void);")
+
+# 66. Quick presses at 60 fps (issue #66): sub_00189E90 builds the local players' actions once a picture and hands them to
+#     the simulation, where each replaces the one before; at 60 fps every other picture has no game step, and a press that
+#     was over by the next picture was lost. h2_keys_actions (src/h2_taps.c) keeps it for the next step. esp + 0x10: four
+#     actions of 0x5C bytes; ebp: the mask of the players in use.
+p66 = find("void sub_00189E90(void)\n{")
+patch(p66, "loc_00189EFD: ;\n    PUSH32(esp, ebp);\n",
+      "loc_00189EFD: ;\n    h2_keys_actions(esp + 0x10, ebp);   /* hand hook: patch 66 */\n    PUSH32(esp, ebp);\n",
+      "hand hook: patch 66")
+patch(p66, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_keys_actions(uint32_t actions, uint32_t mask);\n",
+      "void h2_keys_actions(")
