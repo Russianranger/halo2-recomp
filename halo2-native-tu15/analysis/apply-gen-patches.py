@@ -1515,3 +1515,59 @@ pace("0018A300",    # the view levelling, and a seat's limits moving
      ("MEMF(0x46A98C)", "MEMF(0x46A98C) * h2_pace()", 1), ("MEMF(0x46A988)", "MEMF(0x46A988) * h2_pace()", 1))
 pace("0025AE69",    # messages kept while the score list is open
      ("    MEM32(ebx) = MEM32(ebx) + 1;\n", "    MEM32(ebx) = MEM32(ebx) + (uint32_t)h2_pace_step();\n", 1))
+
+# 68. A checkpoint that cannot be read no longer stops the game for good, and a profile with a new name keeps its old folder
+#     until the new one is whole (src/h2_checkpoint.c). Found with the halo2-decompiled notes.
+_SAVE = ("#include <math.h>\n\n/* hand hook: patch 68 (src/h2_checkpoint.c) */\nvoid h2_checkpoint_pick(void);\n"
+         "int h2_checkpoint_read(int complete, int fits);\nvoid h2_checkpoint_written(uint32_t slot);\n"
+         "void h2_rename_folder(int made);\nint h2_rename_folder_made(void);\nvoid h2_rename_ready(uint32_t file);\n"
+         "int h2_rename_finish(uint32_t file);\nint h2_rename_blocked(uint32_t error);\nuint32_t h2_rename_thread(void);\n")
+def keep(func, *edits):
+    p = find(f"void sub_{func}(void)\n{{")
+    s = p.read_text(encoding="utf-8")
+    a = s.index(f"void sub_{func}(void)\n{{"); b = s.index("\n}\n", a); body = s[a:b]
+    if "h2_checkpoint_" in body or "h2_rename_" in body:
+        print(f"{p.name}: already patched (patch 68, {func})"); return
+    for old, new, count in edits:
+        if body.count(old) != count: sys.exit(f"{p.name}: patch 68: {func}: anchor found {body.count(old)} times: {old!r}")
+        body = body.replace(old, new)
+    s = s[:a] + body + s[b:]
+    if "/* hand hook: patch 68 " not in s:
+        if s.count("#include <math.h>\n") != 1: sys.exit(f"{p.name}: patch 68: no place for the declarations")
+        s = s.replace("#include <math.h>\n", _SAVE)
+    p.write_text(s, encoding="utf-8"); print(f"{p.name}: patched (patch 68, {func})")
+_FR = "    g_ebp = ebp; /* frame stays current across calls */\n    g_seh_ebp = ebp;\n"
+
+keep("00126A70",    # back to the checkpoint
+     at("00126AA9", "h2_checkpoint_pick();\n    esi = MEM32(0x4F0434);"),
+     at("00126B8F", "_got = LO8(eax);"),
+     ("loc_00126B80: ;\n", "loc_00126B80: ;\n    _got = 0;\n", 1),
+     ("loc_00126A70: ;\n", "    uint32_t _got = 0;\n\nloc_00126A70: ;\n", 1),
+     at("00126B9E", "switch (h2_checkpoint_read(_got & 0xFFu, LO8(eax))) {\n    case 1: goto loc_00126B80;\n"
+                    "    case 2: goto loc_00126BB0;\n    default: goto loc_00126BA2;\n    }"))
+keep("0021BB50",    # a checkpoint's write has ended: in the background,
+     at("0021BB82", "h2_checkpoint_written((uint32_t)(int32_t)SMEM16(0x50EBC8));"))
+keep("0021BB90",    # before the next one or a way back,
+     at("0021BBE3", "h2_checkpoint_written((uint32_t)(int32_t)SMEM16(0x50EBC8));"))
+keep("0021BC00",    # or while the game waited
+     ("    MEM8(ebp + 0x50EBCA) = LO8(ecx);\n", "    MEM8(ebp + 0x50EBCA) = LO8(ecx);\n    h2_checkpoint_written(ebp);\n", 1))
+keep("0021D2C0",    # the list of saves: its lock compares threads, and every thread has the id 0 here
+     at("0021D2D0", "eax = h2_rename_thread();"))
+keep("0021DD80",
+     at("0021DD86", "eax = h2_rename_thread();"))
+keep("002B6D30",    # a new name: is the new folder ours?
+     at("002B6D30", "h2_rename_folder(0);"), at("002B6E08", "h2_rename_folder(1);"))
+keep("002B6F30",    # the campaign save would not open
+     at("002B6F87", _FR.strip() + "\n    PUSH32(esp, 0x002B6F87u); RECOMP_ABI_CALL(0x002DBC2Eu, sub_002DBC2E); /* GetLastError */\n"
+                    "    if (h2_rename_blocked(eax)) goto loc_002B707D;"))
+keep("002B7190",    # a change that failed deletes only its own folder
+     at("002B7267", "if (!h2_rename_folder_made()) goto loc_002B729F;"))
+keep("002B7300",    # all is copied: the old folder stays until the profile is written
+     ("    PUSH32(esp, 1);\n    PUSH32(esp, esi);\n" + _FR +
+      "    PUSH32(esp, 0x002B743Au); RECOMP_ABI_CALL(0x002B7190u, sub_002B7190); /* call 0x002B7190 */\n",
+      "    h2_rename_ready(esi);   /* sub_002B7190(file, 1) runs from sub_002B6AF0 */\n", 1))
+keep("002B6AF0",    # the profile is written: now the old folder goes, or the new one if it is not whole
+     at("002B6BAA", "ecx = MEM32(ebx + 0xC);\n    if (h2_rename_finish(ecx + 8)) {\n        PUSH32(esp, (uint32_t)MEM8(ecx + 2));\n"
+                    "        PUSH32(esp, ecx + 8);\n        g_ebp = ebp; g_seh_ebp = ebp;\n"
+                    "        PUSH32(esp, 0x002B6BAAu); RECOMP_ABI_CALL(0x002B7190u, sub_002B7190); /* call 0x002B7190 */\n    }"),
+     ("    MEM32(ecx + 4) = 0;\n", "    MEM32(ecx + 4) = MEM32(esp + 0xC);   /* say why it failed */\n", 1))
