@@ -1237,6 +1237,7 @@ static DWORD s_vote_end, s_vote_sent;
 
 static int vote_pick(void);              /* the choices (h2_server_web.inc) */
 static int map_lacking(char *who, size_t n, int *known, int *all, int kick);
+static int map_loading(void);
 int nvlink_say(const char *text);
 /* set choice i up */
 static void vote_use(int i)
@@ -1252,12 +1253,51 @@ static void vote_use(int i)
  * goes round maps somebody lacks). The game starts a map for nobody while one player lacks it, so those who do are told, and leave the lobby as the countdown would start. Their game shows how to
  * add the map (h2_maps.c), and they can join again.
  * lack_tell: every pass in the lobby; lack_out: the start is due: 1 while it has to wait for them to be gone */
+/* During a selected community map's transfer, gate both the start and the skip path.
+ * Never wait indefinitely for a client that cannot install or has gone away. */
+static DWORD s_wait_end;        /* when the server gave up waiting; 0 = it didn't for this map */
+static int map_download_wait(DWORD now)
+{
+    static DWORD setup, since, checked;
+    static int wait, valid;
+    static char leaf[48];
+    char who[300];
+    int known, all, lacking, activity;
+    if (!s_setup_done || s_vote_st == VOTE_ON || s_vote_st == VOTE_WAIT) return 0;
+    if (!valid || setup != s_setup_t) {
+        valid = 1;
+        setup = s_setup_t;
+        since = 0;
+        s_wait_end = 0;
+        checked = now - 500;
+        map_file(s_cur_map, leaf, sizeof leaf);
+    }
+    if (!leaf[0]) return 0;
+    if (now - checked < 500) return wait;
+    checked = now;
+    activity = h2_maps_activity(leaf, now);
+    if (activity < 0) return wait = 0;
+    lacking = map_lacking(who, sizeof who, &known, &all, 0);
+    /* a game that can't tell yet (map_loading) is asked too: a recomp looks on its own disk and starts the download */
+    if (!lacking && !map_loading()) { since = 0; return wait = !known; }
+    if (!since) {
+        since = now ? now : 1;
+        srv_log("maps: waiting for community map %s\n", leaf);
+    }
+    if (now - since >= 300000 || (now - since >= 20000 && !activity)) {
+        if (wait) { s_wait_end = now ? now : 1; srv_log("maps: no longer waiting for %s\n", leaf); }
+        return wait = 0;
+    }
+    h2_maps_need(s_cur_map, leaf);
+    return wait = 1;
+}
+
 static void lack_tell(DWORD now)
 {
     static DWORD sent, setup;
     char who[300], t[400], leaf[48];
     int known, all, n;
-    if (s_vote_win < 0 || now - sent < 1000) return;
+    if (map_download_wait(now) || s_vote_win < 0 || now - sent < 1000) return;
     sent = now;
     n = map_lacking(who, sizeof who, &known, &all, 0);
     if (!known || !n || all) return;
@@ -1274,7 +1314,8 @@ static int lack_out(DWORD now)
     static DWORD kicked;
     char who[300], t[400], leaf[48];
     int known, all, n;
-    if (s_vote_win < 0) return 0;
+    if (map_download_wait(now)) return 1;
+    if (s_vote_win < 0) return s_wait_end && now - s_wait_end < 5000;   /* the map check skips this map first (it needs 3 s) */
     if (now - kicked < 2500) return 1;
     n = map_lacking(who, sizeof who, &known, &all, 0);
     if (!known) return 1;
@@ -1693,7 +1734,7 @@ static DWORD WINAPI srv_thread(void *arg)
          * have to be skipped): the game won't start it for anyone, so on to the next entry everyone has. The maps a
          * player lacks are remembered while they stay (h2_server_web.inc), so the playlist goes round them. A map they
          * voted for stays while anybody has it (lack_out). */
-        if (ever_lobby && cur == 14 && !lobby_add && s_setup_done && !s_want_start && !s_start_done && map_check()) {
+        if (ever_lobby && cur == 14 && !lobby_add && s_setup_done && !s_want_start && !s_start_done && !map_download_wait(now) && map_check()) {
             int all_missing = 0, nx = next_usable(&all_missing);
             if (all_missing) srv_log("maps: no playlist map that everyone in the lobby has: staying on this one\n");
             else {

@@ -9,14 +9,14 @@ Linux (including the Steam Deck) and Android, built on the xboxrecomp toolkit. T
 code is lifted to C, and a reimplemented Xbox kernel, NV2A GPU (Direct3D 11 on Windows, Vulkan
 on Linux and Android), APU and USB stack run it.
 
-**Version 1.2.6** is out, from
+**Version 1.2.7** is out, from
 [Releases](https://github.com/dalves408/halo2-recomp/releases/latest):
 
 | Platform | Download |
 | --- | --- |
-| Windows | `Halo2-Recomp-Setup-1.2.6.exe` (installer) or `Halo2-Recomp-v1.2.6-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
-| Linux, Steam Deck | `Halo2-Recomp-1.2.6-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
-| Android | `Halo2-Recomp-1.2.6-Android-arm64.apk` ([below](#android)) |
+| Windows | `Halo2-Recomp-Setup-1.2.7.exe` (installer) or `Halo2-Recomp-v1.2.7-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
+| Linux, Steam Deck | `Halo2-Recomp-1.2.7-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
+| Android | `Halo2-Recomp-1.2.7-Android-arm64.apk` ([below](#android)) |
 | Dedicated server | Windows: `h2server.exe` in the game; Linux and Raspberry Pi AppImages, Docker and Unraid ([below](#dedicated-server)) |
 
 The optional
@@ -81,7 +81,7 @@ difference between the disc's executables and the update's.
 
 ## Linux and Steam Deck
 
-`Halo2-Recomp-1.2.6-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
+`Halo2-Recomp-1.2.7-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
 Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions) and start it.
 
 - **Setup window:** it sets the game up from your Halo 2 disc image (and the Map Pack disc image,
@@ -113,20 +113,22 @@ Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions
 
 ## Android
 
-`Halo2-Recomp-1.2.6-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
+`Halo2-Recomp-1.2.7-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
 is recommended; on-screen touch controls are there too (a Fire button, or double tap as a setting).
 
 - **First start:** choose your Halo 2 disc image, and the Map Pack disc image if you have it (put
   them in Downloads). The game is set up on the device, or on a removable SD card where the game
   files are.
-- **Settings:** **Back**, or **Back + Start** on a controller: resolution, 60 fps, the FPS
-  display, the hi-res texture pack (installed from the menu) and a **Server address** for System
+- **Settings:** **Back**, or **Back + Start** on a controller: resolution, 60 fps,
+  the hi-res texture pack (installed from the menu) and a **Server address** for System
   Link over the internet or a VPN.
 - System Link plays with the PC builds and the dedicated server.
 
 - **Frame rate** (from 1.2.5): Auto plays at 60 fps and changes to 30 on a device that cannot hold it. Auto never
   makes the picture less sharp than the Xbox's for it; 60 fps, chosen by hand, may. **Resolution** > Match display is
   the sharpest.
+- **Maps after the install** (from 1.2.7): **Game > Add maps** takes the Map Pack disc, the Halo 2 for Windows Vista
+  disc, a maps ZIP or a folder.
 - **Android version:** 11 or later (13 before 1.2.5).
 
 <img src="docs/screenshots/android-touch.png" alt="Android: the title screen with the on-screen touch controls" width="60%">
@@ -355,6 +357,18 @@ monitor's shape), 16:9 or 16:10. It takes effect at the next start.
 - **A System Link game over XLink Kai is played the same way** (see XLink Kai below).
 - `RECOMP_VIDEO_WIDESCREEN=0` forces 4:3 everywhere.
 
+## Voice chat
+
+From 1.2.7, on Windows, Linux and Android, for Halo 2's own multiplayer voice. The game sees an
+Xbox Communicator in player 1's controller, and your microphone and speakers stand behind it.
+
+- **The microphone is off by default.** Turn it on under **AUDIO** in the settings (**Push to
+  talk** or **Always on**), or with **M**. Android asks for the microphone only then.
+- **Push to talk:** hold **V**, **White** on a controller, or **TALK** on the touch screen. In a
+  team game White talks to your whole team. M and V can be changed under CONTROLS.
+- Microphone volume, automatic level and noise reduction are on the same AUDIO page.
+- In the lobby everyone hears you; in a match, the players near you do, as on the Xbox.
+
 ## Xbox Live (Insignia)
 
 Xbox Live needs the identity of a console you own. Open `config.exe` (Start menu: Halo 2
@@ -466,10 +480,20 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   `min_players`, `start_delay`, `countdown`, `shuffle`, `bots` (0-3 bots that fill the lobby
   and leave to make room, up to `bot_limit`) and a `[playlist]` of
   `<n>=<game type> | <map> [| score=N] [| time=M]` lines.
+- **Map vote** (from 1.2.7): after a match the players choose the next map from three cards. `vote` is the
+  seconds to vote (0 turns it off) and `vote_from` what is offered; both are on the web page too.
 - A web page (`[web]` `port`, default 8080) shows the lobby and players, edits the playlist,
   kicks or bans players and restarts the server. With no password set yet, the first visit
   from your own network asks you to create one. A device signs in once and stays signed in.
 - The server and a game copy can run on the same PC and play together (from 1.2.2).
+- **Community maps:** a server can pass on maps made by the community. Put each map's package in its
+  own folder in `community_maps`, beside `server.ini` (`ContentMeta.xbx`, `ContentImage.xbx`, `patch_v3.lvl` and the
+  `.map`, package id 00C00000 to 00CFFFFF), with a `community.ini` that names its `title`, `author`
+  and `permission` (how the author agreed). Add the map to the playlist and restart the server; no
+  new release is needed. From 1.2.7, a player who lacks the selected map downloads it by itself and
+  the server waits for them: up to 5 minutes, or 20 seconds when nothing is being downloaded. A
+  download carries on when the player leaves the lobby. Both sides need 1.2.7 for this.
+  Microsoft's own maps are never passed on: players get those from Insignia or their own discs.
 
 ### Raspberry Pi LCD screen (optional)
 

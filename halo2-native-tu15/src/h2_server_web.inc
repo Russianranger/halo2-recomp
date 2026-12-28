@@ -324,6 +324,20 @@ static int map_check(void)
     }
     return hit && map_missing(cur, pl, n, s_vote_win >= 0);     /* a voted map stays while anybody has it */
 }
+/* menu thread: how many players' games can't tell yet whether they have the map (0, or 2 = to be
+ * loaded: a game started a moment ago said 2 for a map it didn't have until a countdown had failed, 2026-12-28) */
+static int map_loading(void)
+{
+    WebLobbyPlayer pl[16];
+    uint32_t s = MEM32(0x535F34), st;
+    int k = lobby_list(pl, 16), i, c = 0;
+    for (i = 0; s && i < k; i++) {
+        if (pl[i].self || pl[i].member < 0 || pl[i].member >= 16 || pl[i].member == (int)MEM32(s + 0x50)) continue;
+        st = MEM32(s + 0x58 + (uint32_t)pl[i].member * 0x10C + 0x88);
+        c += st == 0 || st == 2;
+    }
+    return c;
+}
 /* menu thread: how many players in the lobby don't have the map that is set up, by the game's own status (above); their
  * names; kick: out with them. *known = 0 while a status is not in yet; *all: none of them has it. */
 static int map_lacking(char *who, size_t n, int *known, int *all, int kick)
@@ -669,7 +683,7 @@ static void api_stats(Sb *b, int days);
 static void maps_frame(void)
 {
     static DWORD last;
-    char out[2400], nm[64], leaf[64], want[64][64], got[600], one[70];
+    char out[2400], nm[64], leaf[64], want[64][64], got[64 * 162 + 1], one[70];
     int fresh;
     uint32_t ui = MEM32(0x4ECC1C), t, n, e, k;
     static DWORD back;                      /* the lobby went to another map for a moment: when it comes back */
