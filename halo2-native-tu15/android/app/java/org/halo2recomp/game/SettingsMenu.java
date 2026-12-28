@@ -227,6 +227,7 @@ final class SettingsMenu extends Dialog {
              * (android/shader_keys_android.bin) and sends nothing */
             if (part.startsWith("share_shaders=")) continue;
             if (part.startsWith("gyro_") && !mAct.hasGyro()) continue;
+            if (part.startsWith("show_fps=") && !mAct.isDebugApp()) continue;     /* test builds only */
             String[] v = part.substring(eq + 1).split(",");
             if (v.length < 4) continue;
             Row r = new Row();

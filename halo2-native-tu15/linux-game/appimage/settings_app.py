@@ -65,7 +65,6 @@ ROWS = {
         ('frame_rate', 'Frame rate', [(0, '30 fps'), (1, '60 fps')], 0,
          "60 fps adds a frame between each of the game's own (smooth motion). 30 fps is the Xbox's speed and the "
          "lightest on battery.", 0),
-        ('show_fps', 'Show FPS', ONOFF, 0, 'The frames per second in the top left corner.', 0),
         ('cutscene_fill', 'Full-screen cutscenes', ONOFF, 1,
          "Cutscenes fill the screen instead of showing the black bars of the Xbox's widescreen picture.", 0)],
     GRAPHICS: [

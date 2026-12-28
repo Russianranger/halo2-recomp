@@ -148,7 +148,11 @@ static const Text TEXTS[] = {
 };
 /* each tab's settings, in order (names: settings.txt's); "*fullscreen" and "*gear" are the window and touch rows */
 static const char *const TAB_ROWS[TAB_COUNT][12] = {
-    { "resolution", "*fullscreen", "vsync", "widescreen", "frame_rate", "show_fps", "cutscene_fill" },
+    { "resolution", "*fullscreen", "vsync", "widescreen", "frame_rate",
+#ifdef H2_BUGCAPTURE
+      "show_fps",       /* the capture build only (1.2.7) */
+#endif
+      "cutscene_fill" },
     { "hires_textures", "aa", "anisotropy", "smooth_motion", "motion_blur", "draw_distance" },
     { "fov", "center_crosshair", "button_prompts", "language", "public_server", "*gear" },
     { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient" },
@@ -1005,11 +1009,13 @@ static uint64_t s_fps_t;
 
 static int fps_setting(void)
 {
+#ifdef H2_BUGCAPTURE
     int i, n = app_menu_setting_count(), v = 0;
     for (i = 0; i < n; i++) {
         const char *name = app_menu_setting(i, &v, NULL, NULL, NULL);
         if (name && !strcmp(name, "show_fps")) return v;
     }
+#endif
     return 0;
 }
 

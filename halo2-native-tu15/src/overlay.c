@@ -122,7 +122,7 @@ static int s_nhits;
 static RECT s_quit_r[2];                                               /* NO, YES */
 
 /* The game's frame rate in the top-left corner of the picture (settings.ini [display] show_fps=1, or
- * RECOMP_DEBUG_FPS=1 in debug builds set by the dev launchers; all builds since 2026-12-20),
+ * RECOMP_DEBUG_FPS=1, set by the dev launchers; debug and capture builds only since 1.2.7),
  * updated twice a second -- green at 55+, yellow at 28+, red below. A small
  * layered window of its own, under the F1 menu, letting the mouse through. */
 extern uint32_t halo2_gpu_flip_count(void);
@@ -228,6 +228,9 @@ static void fps_tick(void)
 
 static void fps_create(HINSTANCE inst)
 {
+#if defined(H2_RELEASE) && !defined(H2_BUGCAPTURE)
+    (void)inst;         /* a player build has no counter */
+#else
     const char *e = getenv("RECOMP_DEBUG_FPS");
     char ini[MAX_PATH];
     WNDCLASSA wc;
@@ -243,6 +246,7 @@ static void fps_create(HINSTANCE inst)
     s_fps_hwnd = CreateWindowExA(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
                                  "Halo2NativeFps", "FPS", WS_POPUP, 0, 0, 16, 16, s_game, NULL, inst, NULL);
     fprintf(stderr, "[OVERLAY] FPS counter %s\n", s_fps_hwnd ? "on" : "could not be created");
+#endif
 }
 
 /* Notices (co-op: the other player left, the games went out of sync): one line of text in a dark box at the top
