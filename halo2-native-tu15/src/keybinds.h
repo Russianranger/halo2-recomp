@@ -53,8 +53,7 @@ typedef struct {
 extern const KbAction kb_actions[];
 int kb_actions_shown(void);
 #define kb_action_count kb_actions_shown()
-/* Voice chat is in this start of the game (test builds, until it is finished: a release drops the switch, so its
- * menus have no microphone rows and keys). */
+/* The menus show the microphone rows and keys (always, but for a test start without voice chat). */
 int kb_voice_on(void);
 
 /* The player's copy over the install's. Returns 2 when the player's copy is

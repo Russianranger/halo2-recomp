@@ -74,7 +74,7 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
        S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP,
        S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO, S_ALL };
 /* mic_*: the microphone (voice chat; the user, 2026-12-28): off until the player turns it on, 1 always on, 2 push to
- * talk (toolkit usb_xblc.c). Rows only where voice chat runs (RECOMP_USB_XBLC): test builds, until it is finished. */
+ * talk (toolkit usb_xblc.c). */
 /* systemlink_coop: System Link campaign co-op, on as in the Windows build (h2_coop.c); not a row anywhere */
 /* fullscreen, xlinkkai, syslink_consoles (the user, 2026-12-22: the Halo 2 Settings app, settings_app.py; the Linux
  * game only, not rows here): read once at the start (app_menu_saved, app_linux.c). */
@@ -786,7 +786,7 @@ JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeShaderSkip(J
 static int voice_on(void)
 {
     const char *e = getenv("RECOMP_USB_XBLC");
-    return e && *e && *e != '0';
+    return !e || *e != '0';
 }
 
 /* "name=value,lo,hi,step;..." in menu order */

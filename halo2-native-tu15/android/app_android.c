@@ -259,6 +259,9 @@ int SDL_main(int argc, char **argv)
             fclose(f);
         }
     }
+    /* voice chat: a Communicator in player 1's controller; the microphone is off, and its permission not asked for,
+     * until the player turns it on (settings.txt mic_mode). RECOMP_USB_XBLC=0 in env.txt: none, tests. */
+    setenv("RECOMP_USB_XBLC", "hub", 0);
     if (!getenv("RECOMP_XBOX_MAC")) {
         /* each install its own System Link MAC. Without a console EEPROM the toolkit makes it from the host name
          * (nvnet.c xbox_ConsoleMac), and every Android device is "localhost": two phones looked like one machine,

@@ -728,7 +728,7 @@ int main(int argc, char **argv)
     }
     set_default("RECOMP_LAUNCH_DIR", h2_data_name());
 #if !defined(H2_APP) && !defined(H2_LINUX_GAME)
-    setenv("RECOMP_XBLC_MIC", "0", 1);          /* the server opens no microphone; the games only with RECOMP_USB_XBLC */
+    setenv("RECOMP_XBLC_MIC", "0", 1);          /* the server opens no microphone */
 #endif
     unsetenv("RECOMP_FB_WINDOW");
 #ifdef H2_APP

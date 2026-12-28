@@ -455,6 +455,9 @@ int main(int argc, char **argv)
     setenv("RECOMP_NET_KAI", app_menu_saved("xlinkkai") ? "1" : "0", 0);
     setenv("RECOMP_NET_KAI_APP", "Halo 2 Recomp;" H2N_VERSION, 0);
     if (app_menu_saved("syslink_consoles")) setenv("H2_CONSOLES", "1", 0);
+    /* voice chat: a Communicator in player 1's controller; the microphone is off until the player turns it on
+     * (settings.txt mic_mode). RECOMP_USB_XBLC=0 in env.txt: none, tests. */
+    setenv("RECOMP_USB_XBLC", "hub", 0);
     if (fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
     s_window = SDL_CreateWindow("Halo 2", fullscreen && dw ? dw : 1280, fullscreen && dh ? dh : 800, flags);
     if (!s_window) {

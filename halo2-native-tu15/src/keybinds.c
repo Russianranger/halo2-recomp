@@ -57,10 +57,10 @@ const KbAction kb_actions[] = {
     { "Voice chat", "Microphone on / off", NULL, 0, KB_MIC },      /* these two last: kb_actions_shown */
     { NULL,       "Push to talk",          NULL, 0, KB_TALK },
 };
-int kb_voice_on(void)
+int kb_voice_on(void)          /* voice chat is part of the game; RECOMP_USB_XBLC=0 takes it out, tests */
 {
     const char *e = getenv("RECOMP_USB_XBLC");
-    return e && *e && *e != '0';
+    return !e || *e != '0';
 }
 int kb_actions_shown(void) { return (int)(sizeof kb_actions / sizeof kb_actions[0]) - (kb_voice_on() ? 0 : 2); }
 

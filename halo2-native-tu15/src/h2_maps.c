@@ -171,7 +171,7 @@ static void mic_note(DWORD now)
     if (!xbox_mic_mode()) { on = 0; greeted = 1; return; }      /* off: nothing to tell */
     if (!greeted) {
         greeted = 1;
-        if (!loud && getenv("RECOMP_USB_XBLC")) { h2_mic_note(xbox_mic_mode()); return; }
+        if (!loud) { h2_mic_note(xbox_mic_mode()); return; }
     }
     if (loud ? told >= 3 || (on && now - at < 120000 && !entered) : !on) return;
     at = now;
