@@ -875,8 +875,8 @@ static void draw_menu(void)
                 put(x, y, chamfer_in(x, y, ew, ew, pw - ew, ph - ew, cut - ew / 2) ? c : C_BAND_EDGE, 255);
             }
         }
-        for (r = 0; r < 5; r++) {
-            int yy = ph / 3 + r * U(40);
+        for (r = s_scroll; r < s_scroll + vis && r < s_nrows && s_rows[r].kind < R_CLOSE; r++) {     /* one under each row, however high the rows are */
+            int yy = list_top + (r - s_scroll + 1) * row_h - U(2);
             fill(U(24), yy, pw - U(24), yy + 1, C_TRACE);
         }
     }

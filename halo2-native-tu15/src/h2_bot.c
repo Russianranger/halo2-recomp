@@ -151,6 +151,7 @@ static int s_mp;              /* the game is multiplayer (game options +8 == 2):
 static int s_tight_ride;      /* driving a marked road: pass things closer by */
 static int s_solo;            /* campaign, this bot alone in it and leading: the slayer fighting and the floor map work here too */
 static int s_st_wait;
+static int s_newv;            /* the campaign's ways into a Ghost, Warthog, Scorpion and Banshee. H2_BOT_ABV=1: in multiplayer only the red team, 2: only blue (a comparison) */
 static int s_newm;            /* only what is simply true everywhere: real magazine sizes, the shotgun's reload and reach */
 static int s_newf;            /* the fight fixes found in the campaign (2026-12-26), in multiplayer too: melee distance, sword lunge, no lead with a beam or sniper
                                * rifle, one shot a pull, no rocket at its own feet, off a pick-up that doesn't come up. H2_BOT_AB=1: only the red team, 2: only blue (a comparison) */
@@ -1751,6 +1752,7 @@ static void chal_write(FILE *f);
 static int chal_line(const char *line, int merge);
 static void chal_map_reset(void);
 static void chal_match_end(DWORD now, const char *why);
+static void wk_reset(DWORD now);
 /* what this run taught it (the end-of-run report) */
 static int s_run_nodes, s_run_edges, s_run_escapes, s_run_covers, s_run_enemies, s_run_routes, s_run_edge_fails;
 /* the last runs on this map (minutes, deaths, stucks, falls), to show whether it gets better */
@@ -2042,6 +2044,11 @@ static int is_turret(uint32_t vobj)
     if (!vobj) return 0;
     /* multiplayer maps' fixed guns: objects\vehicles\h_turret_ap (the human machine gun), c_turret_ap (the Covenant one) */
     if ((nm = tag_name(MEM32(vobj))) && strstr(nm, "_turret_")) return 1;
+    if (s_mp && nm) {      /* a car is no fixed gun, whatever was once remembered where it is parked (District 2026-12-28: Warthogs on old turret marks) */
+        static const char *const car[] = { "warthog", "ghost", "banshee", "scorpion", "wraith", "spectre" };
+        const char *e = strrchr(nm, '\\'); e = e ? e + 1 : nm;
+        for (i = 0; i < 6; i++) if (!strcmp(e, car[i])) return 0;
+    }
     if (drove_has(MEM32(vobj))) return 0;
     for (i = 0; i < s_turret_tag_n; i++) if (s_turret_tag[i] == MEM32(vobj)) return 1;
     p = v3_at(vobj + 0x64);
@@ -2735,6 +2742,7 @@ static void mem_end_run(DWORD now)
                 s_mem_map, minutes, s_run_deaths, s_adapt_push, s_adapt_cover);
         s_adapt_push = s_adapt_cover = 0;
         chal_match_end(now, "the map is over");
+        wk_reset(now);      /* objective games: "this match" went on for days (77 deaths with the SMG) */
         mem_save();
         return;
     }
@@ -2837,6 +2845,7 @@ static int mem_danger(V3 me)
 
 /* steer the walk direction round remembered trouble just ahead: fall spots (unless the leader went down there) and
  * stuck spots seen twice */
+static DWORD s_brd_t;      /* multiplayer: beside a vehicle it is getting into */
 static void mem_steer(V3 *move, V3 me, V3 lead, int have_lead, DWORD now)
 {
     static DWORD said;
@@ -2850,6 +2859,7 @@ static void mem_steer(V3 *move, V3 me, V3 lead, int have_lead, DWORD now)
         if (!(sp->kind == SPOT_FALL || (sp->kind == SPOT_STUCK && sp->count >= 2))) continue;
         /* a stuck spot right at the weapon it's getting (2026-12-07 auto153: a rocket launcher lay on a 14-times stuck
          * spot and Rook was steered off it until it gave up) */
+        if (sp->kind == SPOT_STUCK && s_brd_t && now - s_brd_t < 200) continue;      /* a wedged vehicle's mark beside the next one's seat (2026-12-28: stood 1.3 from a Ghost's seat, all four tries) */
         if (sp->kind == SPOT_STUCK && s_pick_on && dist2d(v3(sp->x, sp->y, 0), v3(s_pick_at.x, s_pick_at.y, 0)) < 2.0f) continue;
         /* its own floor only: stuck spots on the floor under The Arbiter's walkway (1.5 below) pushed the bot off the
          * stairs and the walkway above them (auto109, 2026-12-06) */
@@ -3640,6 +3650,26 @@ static const char *s_dm_names[] = { "tight game: make the fight",
 static const char *s_dm_styles[] = { "?", "rusher", "camper", "balanced" };
 static int s_dm_strat = DM_TIGHT, s_my_slot = -1, s_lead_slot = -1, s_lead_by, s_score_sum;
 static int s_score[DM_P];
+static int s_kills[DM_P], s_kill_sum;
+/* the match's table of statistics, the same in every game type: the multiplayer state [0x4F63B8] + 0x304, then
+ * from +4 a row of 0x1C for each player: shorts round score, total score, kills, deaths, suicides, betrayals, assists.
+ * 2026-12-28: kills were read off the score, so in CTF, assault and the like no kill ever counted, only deaths
+ * (a test server: 89 kills and 455,000 deaths learned). -1: no table */
+static int dm_kills(int slot)
+{
+    uint32_t st = MEM32(0x4F63B8);
+    int k;
+    if (st < 0x80000000u || st >= 0x84000000u) return -1;
+    k = (int16_t)MEM16(st + 0x308 + slot * 0x1C + 4);
+    return k < 0 || k > 9999 ? -1 : k;
+}
+/* 0: the game has it down for no death yet this match (a new map's start is a jump too, and counted as one each time) */
+static int dm_died_once(void)
+{
+    uint32_t st = MEM32(0x4F63B8);
+    if (s_my_slot < 0 || s_my_slot >= DM_P || st < 0x80000000u || st >= 0x84000000u) return 1;
+    return (int16_t)MEM16(st + 0x308 + s_my_slot * 0x1C + 6) != 0;
+}
 static int s_hide = -1, s_hot = -1, s_hot_done[8], s_hot_i;
 static DWORD s_hide_t, s_hunted_t, s_hot_t;
 
@@ -4056,11 +4086,11 @@ static void chal_map_reset(void)
 static void chal_write(FILE *f)
 {
     int i;
-    for (i = 0; i < WK_N; i++) if (s_wrec_k[i] + s_wrec_d[i] > 0.05f) fprintf(f, "wrec %s %.2f %.2f\n", s_wk[i].key, s_wrec_k[i], s_wrec_d[i]);
+    for (i = 0; i < WK_N; i++) if (s_wrec_k[i] + s_wrec_d[i] > 0.05f) fprintf(f, "wkills %s %.2f %.2f\n", s_wk[i].key, s_wrec_k[i], s_wrec_d[i]);
     for (i = 0; i < s_wsp_n; i++) fprintf(f, "wspot %s %.2f %.2f %.2f %d %.0f\n", s_wk[s_wsp[i].k].key, s_wsp[i].at.x, s_wsp[i].at.y,
                                           s_wsp[i].at.z, s_wsp[i].count, s_wsp[i].resp);
     for (i = 0; i < s_botset_n; i++) fprintf(f, "bot %s\n", s_botset[i]);
-    if (s_tm_pk + s_tm_pd + s_tm_ak + s_tm_ad > 0.05f) fprintf(f, "team %.2f %.2f %.2f %.2f\n", s_tm_pk, s_tm_pd, s_tm_ak, s_tm_ad);
+    if (s_tm_pk + s_tm_pd + s_tm_ak + s_tm_ad > 0.05f) fprintf(f, "pairs %.2f %.2f %.2f %.2f\n", s_tm_pk, s_tm_pd, s_tm_ak, s_tm_ad);
     for (i = 0; i < OBL_N; i++) {
         int a, n = 0;
         for (a = 0; a < OBL_ARMS; a++) n += s_obl_ok[i][a] + s_obl_fail[i][a];
@@ -4083,7 +4113,7 @@ static int chal_line(const char *line, int merge)
     char key[32];
     float a, b, x, y, z, r;
     int k, c, n;
-    if (sscanf(line, "wrec %31s %f %f", key, &a, &b) == 3) {
+    if (sscanf(line, "wkills %31s %f %f", key, &a, &b) == 3) {
         if ((k = wk_by_key(key)) >= 0 && (!merge || a + b > s_wrec_k[k] + s_wrec_d[k])) { s_wrec_k[k] = a; s_wrec_d[k] = b; }
         return 1;
     }
@@ -4107,7 +4137,8 @@ static int chal_line(const char *line, int merge)
             return 1;
         }
     }
-    if (sscanf(line, "team %f %f %f %f", &a, &b, &x, &y) == 4) {   /* team play: kills/deaths paired, alone */
+    if (!strncmp(line, "wrec ", 5) || !strncmp(line, "team ", 5)) return 1;      /* the records before 2026-12-28: deaths without the kills */
+    if (sscanf(line, "pairs %f %f %f %f", &a, &b, &x, &y) == 4) {   /* team play: kills/deaths paired, alone */
         if (!merge || a + b + x + y > s_tm_pk + s_tm_pd + s_tm_ak + s_tm_ad) { s_tm_pk = a; s_tm_pd = b; s_tm_ak = x; s_tm_ad = y; }
         return 1;
     }
@@ -4691,7 +4722,7 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
 {
     static DWORD t;
     uint32_t size, hw, data, i;
-    int top = -1, topv = -1000, second = -1000, sum = 0, n = 0, was = s_dm_strat;
+    int top = -1, topv = -1000, second = -1000, sum = 0, n = 0, was = s_dm_strat, ksum = 0;
     if (now - t < 1000) return;
     t = now;
     if (!pool(0x4F54F4, &size, &hw, &data)) return;
@@ -4709,7 +4740,7 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
     for (i = 0; i < hw; i++) {
         uint32_t e = data + i * size;
         int v;
-        if (!MEM16(e)) { s_score[i] = -1; continue; }
+        if (!MEM16(e)) { s_score[i] = s_kills[i] = -1; continue; }
         /* its own slot, once per match: a dead bot's old unit index comes back as someone else's new body (auto142:
          * Sgt Hornet took itself for Captain) */
         if (s_my_slot < 0 && mine_idx != NONE_IDX && MEM32(e + 0x2C) == mine_idx) s_my_slot = (int)i;
@@ -4733,16 +4764,21 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
             }
             v = 0;
         }
-        if (s_score[i] >= 0 && v > s_score[i]) { s_up_t[i][1] = s_up_t[i][0]; s_up_t[i][0] = now; }   /* a kill (who killed whom) */
+        {   /* a kill (who killed whom) */
+            int kn = dm_kills((int)i);
+            if (kn >= 0 ? s_kills[i] >= 0 && kn > s_kills[i] : !s_ob_mode && s_score[i] >= 0 && v > s_score[i]) { s_up_t[i][1] = s_up_t[i][0]; s_up_t[i][0] = now; }
+            s_kills[i] = kn; if (kn > 0) ksum += kn;
+        }
         s_score[i] = v; sum += v; n++;
         if (v > topv) { second = topv; topv = v; top = (int)i; } else if (v > second) second = v;
     }
     if (n < 2) return;
     {   /* its own kills: the weapon in its hands gets them */
         static int mine_was = -1;
-        int mv = s_my_slot >= 0 ? s_score[s_my_slot] : -1;
+        int mv = s_my_slot >= 0 ? s_kills[s_my_slot] : -1, counted = mv >= 0;
+        if (!counted && !s_ob_mode && s_my_slot >= 0) mv = s_score[s_my_slot];
         if (!s_last_kill_t) s_last_kill_t = now;
-        if (mv >= 0 && mine_was >= 0 && mv > mine_was && mv - mine_was < 5 && !s_ob_mode) {   /* objective games: the score isn't kills */
+        if (mv >= 0 && mine_was >= 0 && mv > mine_was && mv - mine_was < 5) {
             if (s_cur_wk >= 0) s_wk_kills[s_cur_wk] += mv - mine_was;
             tm_result(1, s_tm_me);
             if (now - s_in_veh_t < 1500) { s_veh_kills += mv - mine_was; bot_log("[BOT] vehicles: a kill from a vehicle (%d kills, %d deaths in vehicles this match)\n", s_veh_kills, s_veh_deaths); }
@@ -4764,7 +4800,7 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
      * (2026-12-09 auto173: "match over" after 3 and 1 minutes on a test PC) */
     /* 2026-12-19 team test: a suicide early on (3 -> 2) was taken for a new match. A new match puts every score back
      * to 0; a big drop late (players leaving) still counts */
-    if (sum < s_score_sum && (sum == 0 || (s_score_sum >= 6 && sum * 3 < s_score_sum))) {
+    if ((sum < s_score_sum && (sum == 0 || (s_score_sum >= 6 && sum * 3 < s_score_sum))) || (s_ob_mode && !ksum && s_kill_sum > 0)) {
         memset(s_dk, 0, sizeof s_dk); s_hide = -1; s_hot = -1;
         chal_match_end(now, "a new match");
         s_my_slot = -1;
@@ -4772,7 +4808,7 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
         chal_match_start(now);
         bot_log("[BOT] slayer: new match (scores back to 0, table %08X): what I knew of the others is forgotten\n", MEM32(0x52D898));
     }
-    s_score_sum = sum;
+    s_score_sum = sum; s_kill_sum = ksum;
     if (!s_vh_open) chal_match_start(now);
     if (s_my_slot >= 0) botset_add(dm_name(s_my_slot), 1);   /* its own name: a bot (for the other bots on this PC) */
     {   /* the humans in this match and the best human score */
@@ -7096,6 +7132,11 @@ static void bot_step(DWORD now)
     {
         static int ab = -1, was = -1;
         if (ab < 0) { const char *e = getenv("H2_BOT_AB"); ab = e ? *e - '0' : 0; if (ab != 1 && ab != 2) ab = 0; }
+        {
+            static int av = -1;
+            if (av < 0) { const char *e = getenv("H2_BOT_ABV"); av = e ? *e - '0' : 0; if (av != 1 && av != 2) av = 0; }
+            s_newv = s_solo || (s_mp && (!av || my_team == av - 1));
+        }
         s_newm = s_solo || (s_mp && (!ab || my_team == ab - 1)); s_newf = s_solo;      /* the rest of the campaign's fight rules did nothing for them in multiplayer (709 deaths counted: 374 with, 335 without) */
         if (s_mp && was != s_newm * 10 + my_team) { was = s_newm * 10 + my_team; bot_log("[BOT] fight fixes %s, team %d\n", s_newm ? "on" : "off", my_team); }
     }
@@ -7125,7 +7166,7 @@ static void bot_step(DWORD now)
         static DWORD last_ok;
         static float last_body = 1.0f;
         if ((dist3d(me, last_me) > 5.0f || (s_solo && last_ok && now - last_ok > 2000 && dist3d(me, last_me) > 0.3f)) && !in_vehicle) {      /* solo: it comes back where it saved, however near that is */
-            if (last_ok && (now - last_ok > 2000 || last_body < 0.3f) && (last_me.x != 0.0f || last_me.y != 0.0f)) {
+            if (last_ok && (!s_mp || dm_died_once()) && (now - last_ok > 2000 || last_body < 0.3f) && (last_me.x != 0.0f || last_me.y != 0.0f)) {
                 s_run_deaths++; s_mem_deaths++;
                 if (s_mp && last_ok - s_in_veh_t < 1500) { s_veh_deaths++; bot_log("[BOT] vehicles: died in a vehicle (%d kills, %d deaths in vehicles this match)\n", s_veh_kills, s_veh_deaths); }
                 if (s_mp && s_cur_wk >= 0) {
@@ -8272,11 +8313,12 @@ static void bot_step(DWORD now)
         int k = vside_pick(MEM32(dvo), 0, s_drive_tries, s_mp && is_turret(dvo) ? dflt_turret : dflt);
         /* alone in the campaign, a tank or a Warthog: in from its sides only, and round the hull to get there. 2026-12-25
          * Metropolis: "left" was pressed standing in front of the Scorpion, its hull in the way, and all four tries failed */
-        const char *dvn = s_solo ? tag_name(MEM32(dvo)) : NULL;
-        int big = dvn && (strstr(dvn, "scorpion") || strstr(dvn, "wraith")) ? 2 : dvn && strstr(dvn, "warthog") ? 1 : 0;
+        const char *dvn = s_newv ? tag_name(MEM32(dvo)) : NULL;
+        int big = dvn && (strstr(dvn, "scorpion") || (s_solo && strstr(dvn, "wraith"))) ? 2 : dvn && strstr(dvn, "warthog") && (s_solo || !is_turret(dvo)) ? 1 : 0;
         /* the vehicle's own boarding points (its seat's entry marker, read from the map, 2026-12-25): within 1.75 (a tank)
          * or 1.25 (a Warthog) of it, on its side, facing it. The Scorpion's are 0.18 either side of its middle, the
          * Warthog's driver has one, 0.26 to the left */
+        const char *dvk = tag_name(MEM32(dvo)); dvk = dvk && strrchr(dvk, '\\') ? strrchr(dvk, '\\') + 1 : "vehicle";
         if (big == 2 && k > 1) k = 0;
         if (big == 2 && (s_drive_tries & 2)) k ^= 1;
         if (big == 1) k = 0;
@@ -8325,7 +8367,7 @@ static void bot_step(DWORD now)
                 if (el > 0.1f && el < 2.0f) wr_in = ((ex * vf.x + ey * vf.y) * -0.58f + (-ex * vf.y + ey * vf.x) * sd * 0.41f + ez * 0.71f) / el > 0.66f;
             }
         }
-        int fl = s_solo && is_flyer(dvo);
+        int fl = s_newv && is_flyer(dvo);
         if (fl) {      /* a Banshee has one way in: from behind, its entry marker is 0.32 back and looks backward */
             V3 vf = v3_at(dvo + 0x70);
             float vl = sqrtf(vf.x * vf.x + vf.y * vf.y), dx = me.x - vp.x, dy = me.y - vp.y, mf, ml, tf = MEMF(dvo + 0x78) < -0.35f ? -0.95f - 0.25f * (s_drive_tries % 3) : -1.15f, tl = 0;
@@ -8340,9 +8382,33 @@ static void bot_step(DWORD now)
                 dest = v3(vp.x + vf.x * tf - vf.y * tl, vp.y + vf.y * tf + vf.x * tl, me.z);
             }
         }
-        int press = fl ? dist2d(me, dest) < 0.35f && dist2d(me, vp) < 1.7f : wr ? (s_mp && now < s_board_until) || wr_in || (dist2d(me, dest) < 0.4f && dist2d(me, vp) < 2.2f) : big ? at_door || ((s_drive_try_t ? now - s_drive_try_t : now - s_drive_t) > 9000 && dist2d(me, vp) < 2.6f)
+        int gh = s_newv && s_mp && !big && !fl && !is_turret(dvo) && dvn && strstr(dvn, "ghost"), g_ok = 0, g_rnd = 0;
+        V3 g_seat = vp;
+        if (gh) {
+            /* the game's own test for a Ghost's seat (entry marker 0.18 ahead of its middle, looking back; from the map and the
+             * retail check, 2026-12-28): from the EYES within 1.25 of it, the view within 60 degrees of it, up and down too, and not
+             * coming from the front (within 110 degrees of behind). Round its nose first, then right up to the seat */
+            V3 vf = v3_at(dvo + 0x70), up = v3_at(dvo + 0x7C);
+            float dx, dy, dz, l, mf, ml, h = sqrtf(vf.x * vf.x + vf.y * vf.y), sd;
+            g_seat = v3(vp.x + vf.x * 0.18f + up.x * 0.16f, vp.y + vf.y * 0.18f + up.y * 0.16f, vp.z + vf.z * 0.18f + up.z * 0.16f);
+            dx = g_seat.x - eye.x; dy = g_seat.y - eye.y; dz = g_seat.z - eye.z; l = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (l > 0.05f && h > 0.3f) {
+                float away = (dx * vf.x + dy * vf.y + dz * vf.z) / l, look = (cosf(pitch) * (cosf(yaw) * dx + sinf(yaw) * dy) + sinf(pitch) * dz) / l;
+                g_ok = l < 1.22f && look > 0.56f && away > -0.30f;
+                mf = ((me.x - vp.x) * vf.x + (me.y - vp.y) * vf.y) / h; ml = ((me.y - vp.y) * vf.x - (me.x - vp.x) * vf.y) / h; sd = ml < 0 ? -1.0f : 1.0f;
+                static uint32_t rnd_idx = NONE_IDX;      /* on its way round the nose: until it is well past the edge of the allowed side, or it goes back and forth at the edge */
+                if (away < -0.22f) rnd_idx = s_drive_idx; else if (away > 0.05f || rnd_idx != s_drive_idx) rnd_idx = NONE_IDX;
+                g_rnd = rnd_idx != NONE_IDX;
+                if (g_rnd) dest = mf > 0.2f && fabsf(ml) < 1.2f ? v3(vp.x + (vf.x * mf - vf.y * 1.7f * sd) / h, vp.y + (vf.y * mf + vf.x * 1.7f * sd) / h, me.z) : v3(vp.x + (vf.x * -0.9f - vf.y * 1.5f * sd) / h, vp.y + (vf.y * -0.9f + vf.x * 1.5f * sd) / h, me.z);
+                else dest = v3(g_seat.x, g_seat.y, me.z);
+            }
+        }
+        int press = gh ? dist2d(me, g_seat) < 1.6f && !g_rnd : fl ? dist2d(me, dest) < 0.35f && dist2d(me, vp) < 1.7f : wr ? (s_mp && now < s_board_until) || wr_in || (dist2d(me, dest) < 0.4f && dist2d(me, vp) < 2.2f) : big ? at_door || ((s_drive_try_t ? now - s_drive_try_t : now - s_drive_t) > 9000 && dist2d(me, vp) < 2.6f)
                         : dist2d(me, dest) < (s_mp || fl ? 0.5f : 0.9f) || (dist2d(me, vp) < (s_mp || fl ? 1.3f : 1.8f) && now > s_drive_try_t + 3000);
         (void)round_it;
+        int off_level = s_newv && s_mp && fabsf(vp.z - me.z) > 1.4f && !is_turret(dvo);      /* on the roof above it (Coagulation's base: 36 tries at a Banshee 2.4 to 4.5 below) */
+        if (off_level) press = 0;
+        if (s_newv && s_mp && !off_level && !is_turret(dvo) && dist2d(me, vp) < 4.0f) s_brd_t = now;
         if (s_solo && wr && dist2d(me, vp) < 6.0f && now - s_drive_t < 14000) { s_wr_to = dest; s_wr_t = now; }
         static uint32_t over_idx = NONE_IDX; static DWORD over_t;
         if (((s_newf && s_solo) || s_mp) && !wr && !fl && !is_turret(dvo) && vehicle_overturned(dvo) && (over_idx != s_drive_idx || now - over_t < 9000)) {
@@ -8356,11 +8422,16 @@ static void bot_step(DWORD now)
             if (over_idx == s_drive_idx && !vehicle_overturned(dvo)) over_idx = NONE_IDX;
             if (now > s_drive_try_t + (wr && !s_mp ? 2000 : 3000)) {
                 if (s_drive_tries > 0) vside_note(MEM32(dvo), 0, s_drive_side, 0);   /* the last try did not get it in */
-                s_drive_try_t = now; s_board_until = now + 1500; s_drive_tries++; s_drive_side = k;
+                s_drive_try_t = now; s_board_until = now + (s_newv && s_mp ? 2300 : 1500); s_drive_tries++; s_drive_side = k;
                 if (big) { V3 q = v3_at(dvo + 0x70); float ax = me.x - vp.x, ay = me.y - vp.y; bot_log("[BOT] own vehicle: %.1f ahead, %.1f left of its middle%s\n", ax * q.x + ay * q.y, ay * q.x - ax * q.y, at_door ? "" : " (no way to its door in 9 s)"); }
-                bot_log("[BOT] own vehicle: getting in (try %d, %s side; %.1f from its middle, %.1f from the seat point, height %+.1f)\n", s_drive_tries, s_side_names[k], dist2d(me, vp), dist2d(me, dest), vp.z - me.z);
+                bot_log("[BOT] own vehicle: %s, %s rules: getting in (try %d, %s side; %.1f from its middle, %.1f from the seat point, height %+.1f)\n", dvk, s_newv ? "new" : "old", s_drive_tries, s_side_names[k], dist2d(me, vp), dist2d(me, dest), vp.z - me.z);
             }
-            if (s_solo && !big && !fl && !is_turret(dvo) && now < s_board_until) {
+            if (gh && now < s_board_until) {
+                steer_only = 1; facing_set = 1;
+                want_yaw = atan2f(g_seat.y - me.y, g_seat.x - me.x);
+                want_pitch = atan2f(g_seat.z - eye.z, dist2d(me, g_seat) > 0.3f ? dist2d(me, g_seat) : 0.3f);
+                if (dist2d(me, g_seat) > 0.6f) { move.x = dest.x - me.x; move.y = dest.y - me.y; moving = 1; }
+            } else if (s_solo && !big && !fl && !is_turret(dvo) && now < s_board_until) {
                 /* a Ghost lets one in within 1.25 of its seat and looking at it (its seat's entry radius and facing cone, read from
                  * the map 2026-12-27; pressed from 1.7 to 2.8 away and looking elsewhere: 8 tries, 1 in) */
                 V3 vf = v3_at(dvo + 0x70), sp = v3(vp.x + vf.x * 0.18f, vp.y + vf.y * 0.18f, vp.z);
@@ -8372,16 +8443,16 @@ static void bot_step(DWORD now)
                 /* multiplayer: holding X, keep closing on the seat and look at the vehicle (as a player does) */
                 if (dist2d(me, dest) > (wr ? 0.08f : 0.3f)) { move.x = dest.x - me.x; move.y = dest.y - me.y; moving = 1; }      /* a Wraith: right up against it (0.3 short of it was out of reach) */
                 /* a turret: look at the gun itself even with an enemy about (it is only taken during a fight) */
-                if (!target || big || is_turret(dvo) || wr) {
-                    if (big) steer_only = 1;
+                if (!target || big || is_turret(dvo) || wr || (s_newv && s_mp)) {
+                    if (big || (s_newv && s_mp)) steer_only = 1;
                     if (fl) want_pitch = atan2f(vp.z + 0.2f - me.z - 0.6f, dist2d(me, vp) > 0.4f ? dist2d(me, vp) : 0.4f);
                     want_yaw = atan2f(vp.y - me.y, vp.x - me.x); facing_set = 1;
                     if (is_turret(dvo) || (wr && s_mp)) { want_pitch = atan2f(vp.z - me.z - 0.6f, dist2d(me, vp) > 0.3f ? dist2d(me, vp) : 0.3f); steer_only = 1; }
                 }
             }
-        } else if (now >= s_board_until) {
+        } else if (now >= s_board_until || gh) {
             V3 via;
-            if (s_solo && ng_on() && dist2d(me, vp) > 5.0f && nav_next(me, dest, now, &via)) dest = via;      /* not straight into a wall */
+            if (s_newv && ng_on() && (dist2d(me, vp) > 5.0f || off_level) && nav_next(me, s_mp ? v3(dest.x, dest.y, vp.z) : dest, now, &via)) dest = via;      /* not straight into a wall */
             move.x = dest.x - me.x; move.y = dest.y - me.y; moving = 1;
             if (!target) { want_yaw = atan2f(vp.y - me.y, vp.x - me.x); facing_set = 1; }
         }
@@ -8393,7 +8464,13 @@ static void bot_step(DWORD now)
             else if (now + 80 > s_board_until && top > -900) { bot_log("[BOT] own vehicle: on its nose: jumped %.2f above its middle at most, %.1f from it\n", top - vp.z, dist2d(me, vp)); top = -999; }
             want_pitch = atan2f(vp.z + 0.1f - me.z - 0.6f, dist2d(me, vp) > 0.4f ? dist2d(me, vp) : 0.4f);
         }
-        if (now < s_board_until) hold_x = 1;
+        if (now < s_board_until && s_newv && s_mp && !is_turret(dvo)) {
+            /* the game looks once, when X has been down a quarter second: not facing the seat then, that press is lost however
+             * long it is held (2026-12-28: every entry came 0.25 s after the press, 2 of 3 tries were lost turning) */
+            static DWORD ok_t;
+            if (gh ? !g_ok : fabsf(wrap(atan2f(vp.y - me.y, vp.x - me.x) - yaw)) > 0.6f) ok_t = 0;
+            else { if (!ok_t || now - ok_t > 5000) ok_t = now; if ((now - ok_t) % 700 < 500) hold_x = 1; }
+        } else if (now < s_board_until) hold_x = 1;
     } else if (leader && lead_vehicle != NONE_IDX && SET(S_VEH) != 0 && mode != BOT_HOLD && mode != BOT_OFF) {
         /* the leader is in a vehicle: the seat that goes with theirs. They drive (or ride in front): the gun at the
          * back. They are on the gun: the driver's door (front left). The third try is the front right seat.
@@ -9122,7 +9199,7 @@ static void bot_step(DWORD now)
             s_rm_track = h2 > 0.25f ? clampf((dx * (tv.y - mv.y) - dy * (tv.x - mv.x)) / h2 * 30.0f, -4.0f, 4.0f) : 0;
         }
 #endif
-    } else if (hidden && !moving && !(in_vehicle && (facing_set || steer_only))) {      /* a driver looks where it drives: the view is the steering wheel (Uprising 2026-12-27: every Ghost ended in the wall beside it) */
+    } else if (hidden && !moving && !(in_vehicle && (facing_set || steer_only)) && !(s_mp && steer_only)) {      /* a driver looks where it drives: the view is the steering wheel (Uprising 2026-12-27: every Ghost ended in the wall beside it) */
         /* one it knows about behind cover: face it, ready */
         float dx = hidden->at.x - eye.x, dy = hidden->at.y - eye.y, dz = hidden->at.z - eye.z;
         want_yaw = atan2f(dy, dx);
