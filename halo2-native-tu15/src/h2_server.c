@@ -1174,6 +1174,7 @@ static void balance_teams(void)
     for (k = 0; k < 16; k++) {                    /* the people (players on other PCs) */
         uint32_t n = s + 0x1138 + k * 0x13C;
         int tm = MEM8(n + 0x90 + 0x7C);
+        if (!(MEM32(s + 0x111C) >> k & 1)) continue;   /* left: the slot keeps the old name and team (player mask) */
         if (!MEM16(n) || MEM32(n - 0x14) == me_id) continue;
         if (tm == 0 || tm == 1) cnt[tm]++;
     }
