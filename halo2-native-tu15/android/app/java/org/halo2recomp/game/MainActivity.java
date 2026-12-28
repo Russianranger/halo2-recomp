@@ -185,6 +185,7 @@ public class MainActivity extends SDLActivity {
         hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, (int) (14 * dp), 0, 0);
+        hint.setMaxWidth((int) (360 * dp));        /* wrapped, not cut */
         box.addView(hint);
         mBuild.addView(box, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));

@@ -1571,3 +1571,16 @@ keep("002B6AF0",    # the profile is written: now the old folder goes, or the ne
                     "        PUSH32(esp, ecx + 8);\n        g_ebp = ebp; g_seh_ebp = ebp;\n"
                     "        PUSH32(esp, 0x002B6BAAu); RECOMP_ABI_CALL(0x002B7190u, sub_002B7190); /* call 0x002B7190 */\n    }"),
      ("    MEM32(ecx + 4) = 0;\n", "    MEM32(ecx + 4) = MEM32(esp + 0xC);   /* say why it failed */\n", 1))
+
+# 69. The videos (intro, attract, endings) keep every picture. Bink copies only one picture in four once it is two pictures
+#     (67 ms) behind its clock, and a video that starts with a hitch never catches up, as the game shows one picture per
+#     refresh pair: the Bungie intro ran at ~7 pictures a second on 3 of 5 starts on a Fire HD 8 (user, 2026-12-27).
+#     0x80000 is Bink's own no-skip flag for the copy (tested at 0x003EBD45); sound and timing are not changed by it.
+p = find("void sub_00159400(void)\n{")
+s = p.read_text(encoding="utf-8")
+a = s.index("void sub_00159400(void)\n{"); b = s.index("\n}\n", a); body = s[a:b]
+if "0x80080000u" in body: print(f"{p.name}: already patched (patch 69)")
+else:
+    if body.count("ecx = ecx | 0x80000000u;") != 1: sys.exit(f"{p.name}: patch 69: anchor not found")
+    p.write_text(s[:a] + body.replace("ecx = ecx | 0x80000000u;", "ecx = ecx | 0x80080000u;   /* patch 69 */") + s[b:], encoding="utf-8")
+    print(f"{p.name}: patched (patch 69)")

@@ -2300,6 +2300,8 @@ static uint32_t s_warm_next, s_warm_n, s_warm_done, s_warm_made; /* under s_pj_l
 static unsigned s_skipped_life;         /* vkr_pipes_behind */
 static double s_warm_t0;
 static int s_warm_ready;
+static volatile int s_warm_hold;     /* the game waits for them (vkr_pipes_warm_status). More threads than the workers
+                                      * gain little: 7 together got about one core's time from a Fire HD 8's driver */
 static char s_warm_list[1024];
 
 static uint32_t recipe_add(const Recipe *c)     /* under s_rcp_lock; 1 when new */
@@ -2443,32 +2445,38 @@ static int warm_stamp(char *path, size_t pn, char *text, size_t tn, uint32_t n)
     return 1;
 }
 
+/* one of the known pipelines is done; the last one saves the cache */
+static void warm_count(int made)
+{
+    int last;
+    pthread_mutex_lock(&s_pj_lock);
+    s_warm_made += (uint32_t)made;
+    last = ++s_warm_done == s_warm_n;
+    if (last) s_warm_hold = 0;
+    pthread_mutex_unlock(&s_pj_lock);
+    if (last) {
+        char p[1024], t[80];
+        FILE *f;
+        VKR_LOG("pipelines: %u of the %u known ones built ahead in %.1f s\n", s_warm_made, s_warm_n,
+                (now_ms() - s_warm_t0) / 1000.0);
+        pcache_write();
+        /* done for good only when most were made: with their shaders missing it costs nothing to try again */
+        if (s_warm_made * 2 > s_warm_n && warm_stamp(p, sizeof p, t, sizeof t, s_warm_n) &&
+            (f = fopen(p, "wb")) != NULL) { fputs(t, f); fclose(f); }
+    }
+}
+
 static void *pipe_worker(void *arg)
 {
     int first = arg == NULL;            /* one worker never warms the cache: it is there for the game */
     for (;;) {
         PipeJob *j;
         pthread_mutex_lock(&s_pj_lock);
-        while (!s_pj_head && (first || s_warm_next >= s_warm_n)) pthread_cond_wait(&s_pj_work, &s_pj_lock);
+        while (!s_pj_head && ((first && !s_warm_hold) || s_warm_next >= s_warm_n)) pthread_cond_wait(&s_pj_work, &s_pj_lock);
         if (!s_pj_head) {
             uint32_t ix = s_warm_next++;
-            int made, last;
             pthread_mutex_unlock(&s_pj_lock);
-            made = warm_one(ix);
-            pthread_mutex_lock(&s_pj_lock);
-            s_warm_made += (uint32_t)made;
-            last = ++s_warm_done == s_warm_n;
-            pthread_mutex_unlock(&s_pj_lock);
-            if (last) {
-                char p[1024], t[80];
-                FILE *f;
-                VKR_LOG("pipelines: %u of the %u known ones built ahead in %.1f s\n", s_warm_made, s_warm_n,
-                        (now_ms() - s_warm_t0) / 1000.0);
-                pcache_write();
-                /* done for good only when most were made: with their shaders missing it costs nothing to try again */
-                if (s_warm_made * 2 > s_warm_n && warm_stamp(p, sizeof p, t, sizeof t, s_warm_n) &&
-                    (f = fopen(p, "wb")) != NULL) { fputs(t, f); fclose(f); }
-            }
+            warm_count(warm_one(ix));
             continue;
         }
         j = s_pj_head;
@@ -3872,11 +3880,26 @@ static void pcache_save(int now)
 /* at quit (the app): what the last 15 s made, too */
 void vkr_pcache_save_now(void) { pcache_save(1); recipe_save(); }
 
+/* For the PREPARING SHADERS panel (part1.c halo2_shader_build_status): 1 while the first start's pipelines are made and
+ * the game waits for them. Made behind the game they take the processor from the intro (user, 2026-12-27:
+ * the game waits before any video). */
+int vkr_pipes_warm_status(int *done, int *total)
+{
+    if (!s_warm_hold) return 0;
+    *done = (int)s_warm_done;
+    *total = (int)s_warm_n;
+    return 1;
+}
+
+/* The player went on: the rest is made behind the game. */
+void vkr_pipes_warm_background(void) { s_warm_hold = 0; }
+
 /* After the shaders are built (part1.c): the known pipelines, on the worker threads. */
 void vkr_pipes_prewarm(const char *shipped)
 {
     char p[1024], t[80], had[80] = "";
     uint32_t n, mine = 0, more = 0;
+    int hold = 1;
     FILE *f;
     const char *e = getenv("VKR_PREWARM");
     if (shipped) snprintf(s_warm_list, sizeof s_warm_list, "%s", shipped);
@@ -3905,10 +3928,14 @@ void vkr_pipes_prewarm(const char *shipped)
         had[k] = 0;
         fclose(f);
         if (!strcmp(had, t)) return;            /* done on an earlier start */
+        /* the same driver and only a few new ones since: the rest comes from the cache, behind the game */
+        if (strchr(had, ' ') && strchr(t, ' ') && !strcmp(strchr(had, ' '), strchr(t, ' ')) &&
+            n - (uint32_t)strtoul(had, NULL, 10) < 200u) hold = 0;
     }
     pthread_mutex_lock(&s_pj_lock);
     s_warm_t0 = now_ms();
     s_warm_n = n;
+    s_warm_hold = hold;
     pthread_cond_broadcast(&s_pj_work);
     pthread_mutex_unlock(&s_pj_lock);
 }

@@ -154,6 +154,8 @@ VkrShader *vkr_shader_hlsl(const char *src, size_t len, const char *name, const 
                            char **log);
 VkrShader *vkr_shader_spirv(const VkdShaderBlob *blob);
 void vkr_shader_release(VkrShader *s);
+int vkr_pipes_warm_status(int *done, int *total);
+void vkr_pipes_warm_background(void);
 void vkr_pipes_prewarm(const char *shipped);    /* once the shaders are built: the known pipelines (vk_core.c) */
 
 /* Slow frames (VKR_STATS=1): what the render thread spent time on, printed for a frame over 45 ms. */
