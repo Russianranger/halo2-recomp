@@ -14,7 +14,13 @@ rm -rf $O/halo2.apk $O/stage $O/classes $O/gen; mkdir -p $O/stage/lib/arm64-v8a 
 
 $BT/aapt2 compile --dir $APP/res -o $O/res.zip
 # H2_DEBUGGABLE=1: a test build (run-as, profilers); a release never is
-$BT/aapt2 link ${H2_DEBUGGABLE:+--debug-mode} -I $JAR --manifest $APP/AndroidManifest.xml -o $O/base.apk --java $O/gen $O/res.zip --auto-add-overlay
+# H2_VOICE=1: voice chat test builds may ask for the microphone; a release does not until voice is finished
+MANIFEST=$APP/AndroidManifest.xml
+if [ -n "$H2_VOICE" ]; then
+    mkdir -p $O/voice; MANIFEST=$O/voice/AndroidManifest.xml
+    sed 's#^\( *\)<application #\1<uses-permission android:name="android.permission.RECORD_AUDIO" />\n\1<uses-feature android:name="android.hardware.microphone" android:required="false" />\n&#' $APP/AndroidManifest.xml > $MANIFEST
+fi
+$BT/aapt2 link ${H2_DEBUGGABLE:+--debug-mode} -I $JAR --manifest $MANIFEST -o $O/base.apk --java $O/gen $O/res.zip --auto-add-overlay
 # the JDK's own java.* (lambdas need its LambdaMetafactory), android.* from the platform jar; d8 desugars
 javac -nowarn --release 11 -cp $JAR -d $O/classes \
     $(find $SDL/android-project/app/src/main/java -name '*.java') $(find $APP/java $O/gen -name '*.java') 2> $O/javac.log \

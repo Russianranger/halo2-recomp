@@ -134,8 +134,8 @@ CONTROL = ['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'start', 'back', '
            'x', 'y', 'black', 'white', 'left_trigger', 'right_trigger', 'left_stick_up', 'left_stick_down',
            'left_stick_left', 'left_stick_right', 'right_stick_up', 'right_stick_down', 'right_stick_left',
            'right_stick_right', 'grenade', 'left_weapon', 'reload', 'action', 'switch_weapon', 'dual_wield',
-           'zoom_out']
-NXBOX, GRENADE, LEFTGUN, RELOAD, ACTION, SWITCH, DUAL, ZOOMOUT = 24, 24, 25, 26, 27, 28, 29, 30
+           'zoom_out', 'mic_toggle', 'talk']
+NXBOX, GRENADE, LEFTGUN, RELOAD, ACTION, SWITCH, DUAL, ZOOMOUT, MIC, TALK = 24, 24, 25, 26, 27, 28, 29, 30, 31, 32
 MAXKEYS, SLOTS = 4, 3
 ACTIONS = [     # section, label, what it does while dual wielding, 1 = single wield only, control
     ('Movement', 'Forward', None, 0, 16), (None, 'Backward', None, 0, 17), (None, 'Strafe left', None, 0, 18),
@@ -244,7 +244,7 @@ class KeyMap:
             c = CONTROL.index(name.lower())
             if (section == 2) != (c >= NXBOX):
                 continue
-            seen |= 1 if c == GRENADE else 2 if c == 14 else 4 if c == RELOAD else 0
+            seen |= 1 if c == GRENADE else 2 if c == 14 else 4 if c == RELOAD else 8 if c == TALK else 0
             self.keys[c] = [k.strip() for k in value.split(',') if k.strip() and k.strip().lower() != 'none'][:MAXKEYS]
         return seen
 
@@ -255,7 +255,11 @@ class KeyMap:
 
     def load_defaults(self):
         self.keys = [[] for _ in CONTROL]
-        self._migrate(self._read(self.root / 'keymap.ini') or 0)
+        seen = self._read(self.root / 'keymap.ini') or 0
+        self._migrate(seen)
+        if not seen & 8:        # an install's key map from before voice chat
+            used = {k.lower() for c in range(MIC) for k in self.keys[c]}
+            self.keys[MIC], self.keys[TALK] = [[k] if k.lower() not in used else [] for k in ('M', 'V')]
 
     def load(self):
         self.load_defaults()
@@ -273,6 +277,10 @@ class KeyMap:
             used = {k.lower() for c in range(RELOAD) for k in self.keys[c]}
             for t in range(RELOAD, ZOOMOUT + 1):
                 self.keys[t] = [k for k in defaults[t] if k.lower() not in used]
+        if not seen & 8:        # from before voice chat
+            used = {k.lower() for c in range(MIC) for k in self.keys[c]}
+            for t in (MIC, TALK):
+                self.keys[t] = [k for k in defaults[t] if k.lower() not in used]
 
     def save(self):
         path = self.root / 'data' / 'keymap.ini'
@@ -285,7 +293,8 @@ class KeyMap:
             if c == NXBOX:
                 out += ['', '[game]', '; grenade throws only while not dual wielding, left_weapon fires only while '
                         'dual wielding;', '; reload, action, switch_weapon, dual_wield and zoom_out each do only '
-                        'their own job (as in MCC)']
+                        'their own job (as in MCC);',
+                        '; voice chat: mic_toggle turns the microphone on or off, talk is held for push to talk']
             out.append('%s = %s' % (name, ', '.join(self.keys[c]) or 'none'))
         write_whole(path, '\n'.join(out) + '\n')
 

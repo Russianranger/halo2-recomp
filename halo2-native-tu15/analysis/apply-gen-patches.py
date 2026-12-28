@@ -1304,6 +1304,24 @@ patch(p, "    MEM8(ebp + 0xD) = MEM8(ebp + 0xD) & ((0xFE) & 0xFFu);\n    _fa = (
       "    if (s_h2_fx_step)   /* hand hook */\n    MEM8(ebp + 0xD) = MEM8(ebp + 0xD) & ((0xFE) & 0xFFu);\n    _fa = (uint32_t)(MEM8(ebp + 0xD)) & 0xFFu; _fas = (int32_t)(int8_t)(_fa); /* and result */\n    SET_LO16(eax, MEM16(ebp + 0xC));\n",
       "    if (s_h2_fx_step)   /* hand hook */\n")
 
+# 60. Voice output. sub_00054FB0 stores each controller's profile setting (0 the headset if there is one, 1 the
+#     speakers, 2 the headset, 3 off) and is its only writer. A headset's sound goes through an effect of the sound
+#     chip's DSP that is not emulated: a player with a headset heard lobby and team radio voice as 25 ms scraps. The
+#     game's own speakers setting plays all of it whole, keeps the distances in a match and still lets the player
+#     talk, so the headset settings become it; off stays off. The profile itself is not changed.
+patch(find("void sub_00054FB0(void)\n{"),
+      "    eax = MEM32(esp + 4);\n    MEM32(ecx * 4 + 0x4D61C8) = eax;\n",
+      "    eax = MEM32(esp + 4);\n    if (eax == 0u || eax == 2u) eax = 1;   /* hand hook: patch 60, voice on the speakers */\n"
+      "    MEM32(ecx * 4 + 0x4D61C8) = eax;\n", "hand hook: patch 60")
+
+# 61. Voice chat's left channel. The sound driver packs a voice's output channels 5 bits each (sub_0038ABC6). The voice
+#     library lists four headset outputs before the speakers and leaves the unused ones at 0x60, which does not fit:
+#     its upper bits ran into the next slot, so front left (0) became 3 (the bass channel) and everybody's voice was
+#     5 dB louder on the right. Every real channel is below 32; the unused ones are silent in any case.
+patch(find("void sub_0038ABC6(void)\n{"),
+      "loc_0038ABDD: ;\n    esi = ZX8(MEM8(ecx));\n",
+      "loc_0038ABDD: ;\n    esi = ZX8(MEM8(ecx)) & 0x1Fu;   /* hand hook: patch 61, one slot is 5 bits */\n", "hand hook: patch 61")
+
 # 62. Device registers without a fault. The sound driver and the USB driver write the sound chip's, the audio codec's
 #     and the USB controllers' registers directly; those pages are closed, and each access was caught as a memory
 #     fault, decoded and emulated: 10,000 a second in the menu and 20,000 in a fight (Fire HD 8, 2026-12-26), some of

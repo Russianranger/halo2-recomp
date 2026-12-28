@@ -1647,13 +1647,14 @@ static void draw_settings(HDC hdc, int w, int h)
     } else {
         RECT art, help;
         int rx0 = x + ui_px(&f, 48), rx1 = x + ui_px(&f, 584), ry = y + ui_px(&f, 160), sel_id = -1;
+        int pitch = s_nids > 8 ? ui_px(&f, 424) / s_nids : ui_px(&f, 50);     /* a long tab stays above the help box */
         const char *why = NULL;
         for (i = 0; i < s_nids; i++) {
             RECT row;
             char val[64];
-            int id = s_ids[i], top = ry + i * ui_px(&f, 50), flags = 0;
+            int id = s_ids[i], top = ry + i * pitch, flags = 0;
             const char *off = row_off(id);
-            SetRect(&row, rx0, top, rx1, top + ui_px(&f, 42));
+            SetRect(&row, rx0, top, rx1, top + pitch - ui_px(&f, s_nids > 8 ? 5 : 8));
             s_row_r[i] = row;
             value_text(id, val, sizeof val);
             if (off) flags |= UI_ROW_OFF;
