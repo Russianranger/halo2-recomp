@@ -1256,12 +1256,12 @@ static void vote_use(int i)
 /* During a selected community map's transfer, gate both the start and the skip path.
  * Never wait indefinitely for a client that cannot install or has gone away. */
 static DWORD s_wait_end;        /* when the server gave up waiting; 0 = it didn't for this map */
+static char s_cur_leaf[48];     /* the lobby's map's file name (the game has its map list only in the menus) */
 static int map_download_wait(DWORD now)
 {
     static DWORD setup, since, checked;
     static int wait, valid;
-    static char leaf[48];
-    char who[300];
+    char *leaf = s_cur_leaf, who[300];
     int known, all, lacking, activity;
     if (!s_setup_done || s_vote_st == VOTE_ON || s_vote_st == VOTE_WAIT) return 0;
     if (!valid || setup != s_setup_t) {
@@ -1270,7 +1270,7 @@ static int map_download_wait(DWORD now)
         since = 0;
         s_wait_end = 0;
         checked = now - 500;
-        map_file(s_cur_map, leaf, sizeof leaf);
+        map_file(s_cur_map, leaf, sizeof s_cur_leaf);
     }
     if (!leaf[0]) return 0;
     if (now - checked < 500) return wait;
@@ -1718,6 +1718,15 @@ static DWORD WINAPI srv_thread(void *arg)
             InterlockedExchange(&s_start_t, 0);
             InterlockedExchange(&s_start_done, 0); InterlockedExchange(&s_want_start, 0);
             enough_since = 0; last_players = 0xFFFFFFFFu;
+        }
+        /* a match on a community map: whoever joins now without the map waits in the lobby and was told nothing until the
+         * next one (2026-12-28), so it is offered to them all the time. The players in the match pay no attention. */
+        if (cur == 231 && ever_lobby && !s_join) {
+            static DWORD offered;
+            if (now - offered >= 1000 && s_cur_leaf[0] && h2_maps_activity(s_cur_leaf, now) >= 0) {
+                offered = now;
+                h2_maps_need(s_cur_map, s_cur_leaf);
+            }
         }
         if (cur == 14 && s_setup_done && !s_want_start) {
             uint32_t pl = lobby_players(), mine = local_players(), others = pl > mine ? pl - mine : 0;   /* bots don't count */

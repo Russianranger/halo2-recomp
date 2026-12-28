@@ -1083,21 +1083,16 @@ static CRITICAL_SECTION s_peer_lock;
 static volatile LONG s_peer_ready;
 static unsigned long long s_tx, s_tx_bytes;
 static const char *peer_via(char v) { return v == 'k' ? "XLink Kai" : v == 'x' ? "xemu" : v == 'c' ? "an Xbox on the LAN" : "LAN"; }
+/* Players attach logs to problem reports, so a machine shows as a short number made from its MAC address, never the
+ * address itself or an IP address. nvlink_peers has both, for a server's own console. */
 static void peer_line(const LinkPeer *p, const char *what, DWORD now)
 {
-    if (p->via != 'k' && is_public_ip(p->ip))
-        fprintf(stderr, "  [NVNET] peer %02X:%02X:%02X:%02X:%02X:%02X %s (public server)", p->mac[0], p->mac[1], p->mac[2],
-                p->mac[3], p->mac[4], p->mac[5], what);
-    else if (p->via == 'k')
-        fprintf(stderr, "  [NVNET] peer %02X:%02X:%02X:%02X:%02X:%02X %s (through XLink Kai)", p->mac[0], p->mac[1], p->mac[2],
-                p->mac[3], p->mac[4], p->mac[5], what);
-    else if (p->via == 'c')
-        fprintf(stderr, "  [NVNET] peer %02X:%02X:%02X:%02X:%02X:%02X %s (an Xbox on the LAN)", p->mac[0], p->mac[1], p->mac[2],
-                p->mac[3], p->mac[4], p->mac[5], what);
-    else
-        fprintf(stderr, "  [NVNET] peer %02X:%02X:%02X:%02X:%02X:%02X %s (%s %u.%u.%u.%u:%u)", p->mac[0], p->mac[1], p->mac[2],
-                p->mac[3], p->mac[4], p->mac[5], what, peer_via(p->via), p->ip & 255, (p->ip >> 8) & 255, (p->ip >> 16) & 255,
-                p->ip >> 24, ntohs(p->port));
+    uint32_t h = 2166136261u;
+    int k;
+    for (k = 0; k < 6; k++) h = (h ^ p->mac[k]) * 16777619u;
+    fprintf(stderr, "  [NVNET] peer %04X %s (%s)", (unsigned)((h >> 16) ^ h) & 0xFFFFu, what,
+            p->via == 'l' && is_public_ip(p->ip) ? "public server" :
+            p->via == 'l' && !p->lan ? "over a VPN" : peer_via(p->via));
     if (p->quiet) fprintf(stderr, " after %lu s, %llu frames\n", (unsigned long)((p->last - p->first) / 1000), p->rx);
     else fprintf(stderr, "\n");
     (void)now;
@@ -1934,6 +1929,8 @@ int nvlink_open(const uint8_t mac[6])
         uint32_t a = ntohl(s_dest[i].sin_addr.s_addr);
         if (is_public_ip(s_dest[i].sin_addr.s_addr))
             fprintf(stderr, " (public server)");
+        else if (s_dest_uni[i])                 /* another player's machine: never its address */
+            fprintf(stderr, " (peer)");
         else
             fprintf(stderr, " %u.%u.%u.%u", a >> 24, (a >> 16) & 255, (a >> 8) & 255, a & 255);
     }

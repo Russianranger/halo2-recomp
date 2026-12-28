@@ -58,6 +58,7 @@ extern volatile LONG g_h2_screen_id;      /* h2_diag.c: the menu screen opened l
 #define PIECE 1200u
 #define ASK_MAX 32                      /* pieces asked for in one datagram */
 #define RATE (2500u * 1024u)
+#define RATE_MATCH (512u * 1024u)       /* while a match runs: it needs the line too */
 #define BURST (RATE / 8)
 #define FILES_MAX 12
 #define PKG_MAX 64
@@ -520,7 +521,7 @@ static void srv_asked(const uint8_t *m, int n, const NvlinkAddr *from)
     file = m[10]; cnt = m[11];
     if (!p || cnt > ASK_MAX || n < 12 + 4 * cnt || (file != MANIFEST && file >= p->nfiles)) return;
     if (now - last > 1000) budget = BURST;
-    else { uint64_t b = budget + (uint64_t)RATE * (now - last) / 1000; budget = b > BURST ? BURST : (uint32_t)b; }
+    else { uint64_t b = budget + (uint64_t)(g_h2_screen_id == 14 ? RATE : RATE_MATCH) * (now - last) / 1000; budget = b > BURST ? BURST : (uint32_t)b; }
     last = now;
     d[0] = 'D'; d[1] = 1;
     wr32(d + 2, p->id); d[6] = (uint8_t)file; d[7] = 0;
