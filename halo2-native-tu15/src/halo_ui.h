@@ -52,6 +52,8 @@ void ui_icon(HDC dc, int icon, int cx, int cy, int size, int width, COLORREF c);
 void ui_tabs(HDC dc, const UiFonts *f, const RECT *strip, const char *const *tabs, const int *icons, int n,
              int active, int focused, int hover, RECT *rects);
 void ui_art_panel(HDC dc, const UiFonts *f, const RECT *r, int icon, const char *title);
+/* A warning no one should miss: an orange box, its title and text in bold. */
+void ui_warn_box(HDC dc, const UiFonts *f, const RECT *r, const char *title, const char *text);
 void ui_help_box(HDC dc, const UiFonts *f, const RECT *r, const char *title, const char *text, const char *why_off,
                  int next_start);
 /* A progress bar: a dark box filled to permille/1000 (none when < 0), text in the middle (text_c 0: white). */

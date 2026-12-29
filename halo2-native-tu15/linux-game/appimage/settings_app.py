@@ -571,10 +571,10 @@ class App:
         return self.canvas.create_text(self.p(x), self.p(y), text=s, font=f, fill=fill, anchor=anchor,
                                        width=self.p(width) if wrap else 0)
 
-    def wrapped(self, x, y, w, h, s, size=13, fill=FINE):
+    def wrapped(self, x, y, w, h, s, size=13, fill=FINE, bold=False):
         """Wrapped text from its top left corner, in a smaller size when it does not fit the height."""
         while True:
-            item = self.text(x, y, s, size, fill, anchor='nw', width=w, wrap=True)
+            item = self.text(x, y, s, size, fill, bold, anchor='nw', width=w, wrap=True)
             box = self.canvas.bbox(item)
             if size <= 9 or not box or box[3] - box[1] <= self.p(h):
                 return (box[3] / self.scale) if box else y
@@ -774,6 +774,14 @@ class App:
         for width, colour in ((14, '#0c2850'), (8, '#1a4e8c'), (3, CYAN)):
             self.icon(self.page, cx, cy, size, width, colour)
         self.text(cx, H - 124, self.t(PAGES[self.page][0]).upper(), 24, WHITE, True, 'center', W - 700)
+
+        if self.page == NETWORK and self.settings.values['syslink_consoles']:
+            # no Recomp server answers a game with the consoles' key (halo_ui.c ui_warn_box)
+            x0, y0, x1, y1 = 624, 168, W - 60, 328
+            self.chamfer(x0, y0, x1, y1, 12, '#482404', ORANGE, 2)
+            self.text(x0 + 18, y0 + 22, self.t('PUBLIC SERVER HIDDEN'), 17, ORANGE, True, width=x1 - x0 - 36)
+            self.wrapped(x0 + 18, y0 + 40, x1 - x0 - 36, y1 - y0 - 48, self.t(
+                'System Link is set to Xbox and xemu, so USA West Slayer and other Recomp servers do not show up. For public server play, change it to Recomp players and restart the game.'), 15, WHITE, True)
 
     def job_panel(self, box, title, text, kind, label, action):
         x0, y0, x1, y1 = box

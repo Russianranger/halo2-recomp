@@ -461,6 +461,12 @@ static void draw(HDC dc, int w, int h)
             ui_help_box(dc, &f, &help, PAGE_TITLE[s_page], PAGE_ABOUT[s_page], NULL, 0);
         SetRect(&art, px(612), px(156), w - px(48), h - px(84));
         ui_art_panel(dc, &f, &art, TAB_ICON[s_page], PAGE_TITLE[s_page]);
+        if (s_page == PAGE_NETWORK && syslink_shown() && su_rows[SU_SYSLINK].val[s_v[SU_SYSLINK]]) {
+            RECT wr;                       /* no Recomp server answers a game with the consoles' key */
+            SetRect(&wr, art.left + px(12), art.top + px(12), art.right - px(12), art.top + px(172));
+            ui_warn_box(dc, &f, &wr, "PUBLIC SERVER HIDDEN",
+                        "System Link is set to Xbox and xemu, so USA West Slayer and other Recomp servers do not show up. For public server play, change it to Recomp players and restart the game.");
+        }
     }
     /* footer */
     {

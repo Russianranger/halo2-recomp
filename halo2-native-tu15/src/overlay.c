@@ -103,8 +103,13 @@ static int s_quit_yes;          /* quit prompt: Yes selected (No is the default)
 static int s_restart_prompt;    /* the prompt open is RESTART GAME, not QUIT GAME */
 static int s_lang_running = -1; /* the language the game started with (its text) */
 static int s_lang_asked = -1;   /* the language the player already said NO to */
+/* and with another System Link choice: its key is taken at a start, and with the consoles' key no Recomp server
+ * answers this game (user, 2026-12-28: the public server was missing from the list with nothing to say why) */
+static int s_link_running = -1; /* the System Link choice the game started with (1: Xbox and xemu) */
+static int s_link_asked = -1;   /* the choice the player already said NO to */
 static char s_status[256];
 static Halo2Settings s_edit;
+static int link_changed(void) { return s_link_running >= 0 && s_edit.syslink_consoles != s_link_running && syslink_shown(); }
 static KbMap s_map;
 static int s_unblock;
 static WORD s_pad_prev;
@@ -289,7 +294,8 @@ static void note_paint(const char *text)
     HDC sdc, mem;
     HBITMAP bm, old;
     HFONT font, oldf;
-    int fh, w, h, i;
+    WCHAR wt[260];                                /* UTF-8, as the menus' translations are */
+    int fh, w, h, i, wn;
 
     if (!s_note_hwnd || !s_game || !GetClientRect(s_game, &cr) || cr.bottom <= 0 || !ClientToScreen(s_game, &o))
         return;
@@ -299,7 +305,9 @@ static void note_paint(const char *text)
     font = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
     oldf = SelectObject(mem, font);
-    GetTextExtentPoint32A(mem, text, (int)strlen(text), &ts);
+    wn = MultiByteToWideChar(CP_UTF8, 0, text, -1, wt, 260) - 1;
+    if (wn < 0) wn = 0;
+    GetTextExtentPoint32W(mem, wt, wn, &ts);
     w = ts.cx + fh * 2;
     if (w > cr.right - 16) w = cr.right - 16;
     if (w < 64) w = 64;
@@ -324,7 +332,7 @@ static void note_paint(const char *text)
     SetBkMode(mem, TRANSPARENT);
     SetTextColor(mem, RGB(255, 255, 255));
     SetRect(&tr, 0, 0, w, h);
-    DrawTextA(mem, text, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    DrawTextW(mem, wt, wn, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     GdiFlush();
     for (i = 0; i < w * h; i++) {                 /* white text over a 70 % black box, premultiplied */
         unsigned v = px[i] & 0xFF;
@@ -981,6 +989,10 @@ static void close_overlay(void)
         open_restart();                  /* a new language: ask to restart before the menu goes */
         return;
     }
+    if (s_mode == MODE_SET && link_changed() && s_edit.syslink_consoles != s_link_asked) {
+        open_restart();                  /* the same for System Link's players */
+        return;
+    }
 #ifndef H2_DOWNLOADER
     extras_stop();                       /* a video playing stops with the menu */
 #endif
@@ -1207,11 +1219,13 @@ static void open_restart(void)
     s_quit_yes = 1;
     s_restart_prompt = 1;
     s_lang_asked = s_edit.language;     /* NO: not asked again for this language */
+    s_link_asked = s_edit.syslink_consoles;
     InterlockedExchange(&s_listen, 0);
     InterlockedExchange(&s_mode, MODE_QUIT);
     pointer_to_menu();
     layout_overlay(s_game);
-    fprintf(stderr, "[OVERLAY] restart prompt (language %d, running %d)\n", s_edit.language, s_lang_running);
+    fprintf(stderr, "[OVERLAY] restart prompt (language %d, running %d; System Link %d, running %d)\n", s_edit.language, s_lang_running,
+            s_edit.syslink_consoles, s_link_running);
 }
 
 #ifndef H2_DOWNLOADER
@@ -1286,7 +1300,7 @@ static void prompt_yes(void)
                 CloseHandle(pi.hProcess);
             }
         }
-        fprintf(stderr, "[OVERLAY] restart confirmed (new language)\n");
+        fprintf(stderr, "[OVERLAY] restart confirmed\n");
         fflush(stderr);
         s_restart_prompt = 0;
     }
@@ -1315,6 +1329,8 @@ static void open_settings(void)
     halo2_settings_copy(&s_edit);
     if (s_lang_running < 0)
         s_lang_running = s_edit.language;   /* the first open: what the game loaded at its start */
+    if (s_link_running < 0)
+        s_link_running = s_edit.syslink_consoles;
     halo2_install_root(root, sizeof root);
     kb_load(root, &s_map);
     s_sel = 0;
@@ -1671,6 +1687,14 @@ static void draw_settings(HDC hdc, int w, int h)
             SetRect(&bar, rx0, ry + 5 * ui_px(&f, 50) + ui_px(&f, 16), rx1, ry + 5 * ui_px(&f, 50) + ui_px(&f, 52));
             ui_progress(hdc, &f, &bar, tj_permille(), line, st == TJ_FAILED ? RGB(247, 148, 29) : 0);
         }   /* level with the art panel's foot */
+        if (s_page == PAGE_NETWORK && syslink_shown() && (s_edit.syslink_consoles || s_link_running == 1)) {
+            RECT wr;                             /* no Recomp server answers a game with the consoles' key */
+            SetRect(&wr, rx0, ry + s_nids * pitch + ui_px(&f, 14), rx1, ry + s_nids * pitch + ui_px(&f, 164));
+            ui_warn_box(hdc, &f, &wr, s_edit.syslink_consoles ? "PUBLIC SERVER HIDDEN" : "RESTART THE GAME",
+                        s_edit.syslink_consoles
+                        ? "System Link is set to Xbox and xemu, so USA West Slayer and other Recomp servers do not show up. For public server play, change it to Recomp players and restart the game."
+                        : "System Link is now set to Recomp players. The public server shows up after a restart.");
+        }
         if (sel_id >= 0)
             ui_help_box(hdc, &f, &help, su_rows[sel_id].label,
                         sel_id == SU_HIRES && !hires_installed()
@@ -1734,7 +1758,8 @@ static void draw_quit(HDC hdc, int w, int h, RECT *box)
     } else if (s_restart_prompt) {
         SetRect(&msg, box->left + ui_px(&f, 20), band.bottom + ui_px(&f, 4), box->right - ui_px(&f, 20),
                 band.bottom + ui_px(&f, 72));
-        ui_text(hdc, f.body, RGB(242, 246, 251), &msg, "Restart Halo 2 now to use the new language?",
+        ui_text(hdc, f.body, RGB(242, 246, 251), &msg, link_changed() ? "Restart Halo 2 now to use the new System Link setting?"
+                : "Restart Halo 2 now to use the new language?",
                 DT_CENTER | DT_WORDBREAK);
     } else {
         SetRect(&msg, box->left, band.bottom + ui_px(&f, 10), box->right, band.bottom + ui_px(&f, 54));

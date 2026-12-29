@@ -747,6 +747,19 @@ void ui_help_box(HDC dc, const UiFonts *f, const RECT *r, const char *title, con
     }
 }
 
+void ui_warn_box(HDC dc, const UiFonts *f, const RECT *r, const char *title, const char *text)
+{
+    RECT t;
+    HFONT bold = mkfont(ui_px(f, 14), FW_BOLD);
+    int pad = ui_px(f, 18);
+    ui_chamfer(dc, r, ui_px(f, 12), RGB(72, 36, 4), C_ORANGE);
+    SetRect(&t, r->left + pad, r->top + ui_px(f, 8), r->right - pad, r->top + ui_px(f, 36));
+    ui_text(dc, f->head, C_ORANGE, &t, title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SetRect(&t, r->left + pad, r->top + ui_px(f, 38), r->right - pad, r->bottom - ui_px(f, 6));
+    ui_text(dc, bold, C_WHITE, &t, text, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    DeleteObject(bold);
+}
+
 void ui_progress(HDC dc, const UiFonts *f, const RECT *r, int permille, const char *text, COLORREF text_c)
 {
     RECT fill = *r, t = *r;
