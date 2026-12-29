@@ -135,6 +135,9 @@ static const Text TEXTS[] = {
       "Tilting the controller or handheld up looks down." },
     { "public_server", "Public server",
       "Lists USA West Slayer, the public online server, in System Link's Available Games." },
+    { "bot_difficulty", "Bot difficulty",
+      "How well your bots (Y) play. Auto learns as you beat them; on the other levels they stop learning to fight. "
+      "Mythic reacts faster than a person, Mixed draws Easy to Mythic." },
     /* AUDIO (the PC's AUDIO tab, settings_table.json: the same words, so the same translations) */
     { "speakers", "Speakers",
       "Headphones places the sound all around you; 5.1 sends six channels to a surround system. The game pans sounds front and back from its next start." },
@@ -178,7 +181,7 @@ static const char *const TAB_ROWS[TAB_COUNT][16] = {
 #endif
       "cutscene_fill" },
     { "hires_textures", "aa", "anisotropy", "smooth_motion", "motion_blur", "draw_distance" },
-    { "fov", "center_crosshair", "button_prompts", "language", "public_server", "*gear" },
+    { "fov", "center_crosshair", "button_prompts", "language", "public_server", "bot_difficulty", "*gear" },
     { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient",
       "mic_mode", "mic_volume", "mic_auto", "mic_noise" },
     { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
@@ -516,6 +519,17 @@ static void value_text(int r, char *out, size_t n)
     else if (!strcmp(name, "zoom_hold")) snprintf(out, n, "%s", T(v ? "Hold" : "Toggle"));
     else if (!strcmp(name, "button_prompts")) snprintf(out, n, "%s", v >= 0 && v <= 6 ? T(PROMPT_NAMES[v]) : "?");
     else if (!strcmp(name, "language")) snprintf(out, n, "%s", v >= 0 && v <= 7 ? LANG_NAMES[v] : "?");
+    else if (!strcmp(name, "bot_difficulty")) {
+        static const char *const D[] = { "Auto", "Easy", "Normal", "Heroic", "Legendary", "Mythic", "Mixed" };
+        extern volatile int g_h2_bot_difficulty;
+        int m = g_h2_bot_difficulty & 0x3E;
+        if (v == 6 && m != 0x3E && (m & (m - 1))) {     /* a list of some levels (a server.ini's): those levels */
+            size_t at = 0;
+            int i;
+            for (i = 1; i <= 5 && at < n; i++)
+                if (m & (1 << i)) at += (size_t)snprintf(out + at, n - at, "%s%s", at ? ", " : "", T(D[i]));
+        } else snprintf(out, n, "%s", v >= 0 && v <= 6 ? T(D[v]) : "?");
+    }
     else if (lo == 0 && hi == 1) snprintf(out, n, "%s", v ? T("On") : T("Off"));
     else snprintf(out, n, "%d", v);
 }
@@ -749,6 +763,8 @@ static int s_hit_row_y0[MAX_VIS], s_hit_row_y1[MAX_VIS], s_hit_rows, s_hit_first
 static int s_hit_slot_x[KB_SLOTS][2];
 static int s_hit_yes[2][4];     /* the prompt's NO and YES */
 static int s_scroll;            /* the first row shown */
+/* s_quit 7: Bot difficulty leaves Auto, where the bots stop learning to fight (overlay.c diff_ask): the level asked about */
+static int s_diff_ask;
 static int s_quit_only;         /* the ESC prompt: only "Quit Halo 2?", no settings behind it */
 /* s_quit 5: a server's maps this game lacks (h2_maps.c), alone over the game like the ESC prompt */
 static int s_maps_kind;
@@ -762,8 +778,8 @@ static volatile int s_quitting; /* yes was said: saving the campaign, then the g
 /* the Yes/No box (the quit prompt, the firewall question) at bx, by */
 static void draw_prompt_box(int bx, int by, int bw, int bh)
 {
-    int fw = s_quit == 3, rs = s_quit == 4, mp = s_quit == 5, big = fw || rs, i;
-    const char *q = mp ? s_maps_title : fw ? T("Allow System Link through the firewall?") : rs ? T("RESTART GAME") : T("Quit Halo 2?");
+    int fw = s_quit == 3, rs = s_quit == 4, mp = s_quit == 5, bd = s_quit == 7, big = fw || rs || bd, i;
+    const char *q = mp ? s_maps_title : fw ? T("Allow System Link through the firewall?") : rs ? T("RESTART GAME") : bd ? T("BOT DIFFICULTY") : T("Quit Halo 2?");
     chamfer(bx, by, bx + bw, by + bh, U(18), C_PANEL, C_LIT_EDGE, U(2) > 0 ? U(2) : 1);
     {
         float px = (float)U(26), tw = text_w(q, px), room = bw - 2 * U(20);
@@ -771,6 +787,9 @@ static void draw_prompt_box(int bx, int by, int bw, int bh)
         text(bx + (bw - tw) / 2, by + U(22), q, px, C_WHITE);
     }
     if (mp) text_wrap(bx + U(30), by + U(66), bw - U(60), s_maps_msg, (float)U(18), C_TEXT, U(24), 6);
+    else if (bd)
+        text_wrap(bx + U(30), by + U(66), bw - U(60), T("Bots stop learning to fight on a fixed level: their skill does not grow until you go back to Auto. What they have learned is kept. Use this level?"),
+                  (float)U(18), C_TEXT, U(25), 4);
     else if (fw) {
         char m[240];
         snprintf(m, sizeof m, T("This PC's firewall (%s) blocks the answers of other machines, so their System Link "
@@ -1034,7 +1053,7 @@ static void draw_menu(void)
 
     /* the quit prompt over the list */
     if (s_quit) {
-        int big = s_quit == 3 || s_quit == 4;
+        int big = s_quit == 3 || s_quit == 4 || s_quit == 7;
         int bw = U(big ? 600 : 440), bh = U(big ? 250 : 170);
         draw_prompt_box((pw - bw) / 2, U(big ? 110 : 160), bw, bh);
     }
@@ -1515,6 +1534,14 @@ static void change(int dir)
         }
         if (v < lo) v = lo;
         if (v > hi) v = hi;
+        if (!strcmp(name, "bot_difficulty") && v && !app_menu_value(name)) {    /* off Auto: only after a YES */
+            s_diff_ask = v;
+            s_quit = 7;
+            s_quit_yes = 0;
+            s_dirty = 1;
+            fprintf(stderr, "[MENU] bot difficulty %d: asking, the bots stop learning to fight\n", v);
+            return;
+        }
         app_menu_setting_set(row->setting, v);
     } else if (row->kind == R_FULLSCREEN) {
         app_linux_fullscreen(!(app_linux_fullscreen(-1) > 0));
@@ -1661,6 +1688,13 @@ static void press(void)
     if (s_quit == 3) { fw_answer(s_quit_yes); return; }
     if (s_quit == 5) { maps_answer(s_quit_yes); return; }
     if (s_quit == 6) { h2_vote_cast(s_vote_sel); h2_vote_get(&s_vote); s_dirty = 1; return; }
+    if (s_quit == 7) {
+        if (s_quit_yes) app_menu_set_value("bot_difficulty", s_diff_ask);
+        fprintf(stderr, "[MENU] bot difficulty %d: %s\n", s_diff_ask, s_quit_yes ? "yes" : "no, still auto");
+        s_quit = 0;
+        s_dirty = 1;
+        return;
+    }
     if (s_quit == 4) {
         if (s_quit_yes) {
             s_restart_wanted = 1;

@@ -72,7 +72,7 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
        S_GYRO, S_GSENS, S_GINVX, S_GINVY, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
-       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP,
+       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP, S_BOTDIFF,
        S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO,
        S_PAD, S_PADLAST = S_PAD + H2P_COUNT - 1, S_ALL };
 /* pad_*: the player's own controller buttons, in h2_padmap.h's order (the PC's CONTROLLER tab) */
@@ -153,6 +153,7 @@ static Setting s_set[S_ALL] = {
     { "widescreen", 1, 0, 4, 1 },       /* the next start: 0 4:3, 1 the monitor's shape, 2 16:9, 3 16:10, 4 21:9 */
     { "aa", 0, 0, 1, 1 },               /* 1 SMAA (vk_smaa.c) */
     { "systemlink_coop", 1, 0, 1, 1 },
+    { "bot_difficulty", 0, 0, 6, 1 },  /* the PC's Bot difficulty (h2_bot.c): 0 auto, 1 easy .. 5 mythic, 6 mixed */
     { "mic_mode", 0, 0, 2, 1 },
     { "mic_volume", 100, 25, 300, 25 },
     { "mic_auto", 1, 0, 1, 1 },
@@ -180,6 +181,8 @@ void vkr_output_set_scale(float scale);         /* gpu/vk/vk_output.c */
 static volatile int s_res_pending;              /* scale x100000, 0 = none: made by app_menu_frame */
 static volatile int s_hires_pending;            /* 1 off, 2 on: made by app_menu_frame */
 static volatile int s_aniso_pending;            /* the anisotropic filter to set, 1 off .. 16 (app_menu_flip) */
+void h2_bot_difficulty_set(int mask);           /* h2_bot.c */
+int h2_bot_difficulty_of_choice(int v);
 extern int g_h2_button_prompts;                 /* h2_buttons.c (Android too: issue #53) */
 #ifndef __ANDROID__
 extern int g_h2_draw_distance;                  /* h2_draw_distance.c */
@@ -357,6 +360,7 @@ static void apply(int id, int boot)
             h2_padmap_apply(b);
         }
         break;
+    case S_BOTDIFF: h2_bot_difficulty_set(h2_bot_difficulty_of_choice(v)); break;
     case S_PROMPTS: g_h2_button_prompts = v; break;     /* the next icon drawn is in the new style (h2_buttons.c) */
 #ifndef __ANDROID__
     case S_MOUSE: case S_MSENS: case S_MINV:

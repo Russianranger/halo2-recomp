@@ -759,6 +759,7 @@ static int s_obl_route = 1, s_obl_home = -1, s_obl_guard = -1, s_obl_carry_ok;  
 static int obl_pick(int c);
 static void obl_result(int c, int a, int ok, const char *why);
 static void tm_match_end(void);
+static int s_fix_match;   /* a fixed bot difficulty in this match (below) */
 static int tm_claimed(V3 p, float my_d, DWORD now);
 
 /* the enemies (through the actors) within `range`, nearest first */
@@ -1740,6 +1741,7 @@ static int s_spot_n, s_mem_dirty, s_mem_on;
 /* s_mem_map: declared above vehicle_level() */
 static int s_mem_runs, s_mem_deaths, s_mem_falls, s_mem_stucks;
 static float s_mem_minutes, s_adapt_push, s_adapt_cover;
+static int fight_learns(void);   /* 0: a fixed bot difficulty: what it knows about fighting is used, not changed (below) */
 static int s_run_deaths, s_run_falls, s_run_stucks;
 static DWORD s_run_t0, s_mem_saved_t;
 /* the bots' built-in names (a bot profile gets one when data\\bot_names.txt has none left); also how a bot tells
@@ -2416,8 +2418,10 @@ static int fight_melee(uint32_t mine, const Enemy *t, int *nofire, DWORD now)
         {
             float h = MEMF(s_mp_obj + 0xF0) + MEMF(s_mp_obj + 0xEC);
             int hit = h <= 0.001f || s_mp_hp - h >= (s_solo && enemy_kind(s_mp_obj) == EK_FLOOD ? 0.05f : 0.3f), b = s_mp_band;      /* a blow takes less of the Flood's health */
-            if (s_mp_k->tries[b] < 60000) { s_mp_k->tries[b]++; if (hit) s_mp_k->hits[b]++; }
-            s_mk_dirty = 1; s_mem_dirty = 1;
+            if (fight_learns()) {
+                if (s_mp_k->tries[b] < 60000) { s_mp_k->tries[b]++; if (hit) s_mp_k->hits[b]++; }
+                s_mk_dirty = 1; s_mem_dirty = 1;
+            }
             bot_log("[BOT] fight: melee at %.1f on %08X with %08X: %s (%.1f-%.1f: %u of %u hit)\n", s_mp_d, s_mp_k->enemy,
                     s_mp_k->weapon, hit ? "hit" : "missed", MB_LO + b * MB_W, MB_LO + (b + 1) * MB_W, s_mp_k->hits[b], s_mp_k->tries[b]);
             r = mk_range(s_mp_k);
@@ -2454,7 +2458,7 @@ static int fight_melee(uint32_t mine, const Enemy *t, int *nofire, DWORD now)
     }
     if (t->d >= r) {   /* farther: now and then a try in the band just past it */
         int b = mb_band(t->d);
-        if (t->d >= r + 0.4f || t->d >= MB_LO + MB_N * MB_W || k->tries[b] >= 8) return 0;
+        if (t->d >= r + 0.4f || t->d >= MB_LO + MB_N * MB_W || k->tries[b] >= 8 || !fight_learns()) return 0;
         if (t->unit != s_mtry_unit || now - s_mtry_t > 4000) { s_mtry_unit = t->unit; s_mtry_t = now; s_mtry = (now / 16) % 3 == 0; }
         if (!s_mtry) return 0;
     }
@@ -3753,6 +3757,7 @@ static WSpot s_wsp[WSP_MAX];
 static int s_wsp_n;
 static DWORD s_up_t[DM_P][2];        /* when each slot's score last went up (the last two) */
 static int s_vh_open, s_vh_kills, s_vh_deaths, s_vb_kills, s_vb_deaths, s_vh_top, s_vh_mine, s_vh_named;
+static int s_lvl_said;      /* this match's "[BOT] level:" line is written (it waits for the bot's own slot and name) */
 #define VH_MAX 12
 static struct { char name[17]; int k, d; } s_vh[VH_MAX];   /* each human this match: my kills on them, their kills on me */
 static int s_vh_n;
@@ -3760,10 +3765,197 @@ static int s_tgt_slot = -1;
 static DWORD s_tgt_slot_t, s_match_t, s_react_until;
 static float s_skill = 0.5f;
 
-static float sk_react(void) { float r = 350.0f - 400.0f * s_skill; return r < 150.0f ? 150.0f : r > 350.0f ? 350.0f : r; }
-static float sk_turn(void) { return DMK ? 1.3f - 0.6f * s_skill : 1.0f; }      /* x the turn setting: smaller turns faster */
-static float sk_strafe(void) { return DMK ? 1.4f - 0.8f * s_skill : 1.0f; }    /* x the strafe interval */
-static float sk_grenade(void) { return DMK ? 1.4f - 0.8f * s_skill : 1.0f; }   /* x the grenade interval */
+/* ---- bot difficulty (2026-12-28, the user: bots too easy, "I literally went 20 and 0"; levels like Halo 3's, and
+ * "the ability to pick multiple difficulty levels"): [server] bot_difficulty in a server's server.ini sets the skill
+ * above: auto (the learned level from _challenge.txt, as before), easy 0.2, normal 0.5, heroic 0.75, legendary 1.0
+ * (the hardest fair level), mythic 1.35 (past the fair caps: reaction down to 70 ms, faster turns, side-steps and
+ * grenades), mixed (easy to mythic), or a list (heroic,legendary,mythic): each bot draws one of the listed levels
+ * at every match start, and again at once when the setting changes during a match. A fixed level leaves the learned
+ * one in _challenge.txt as it was. The game's own bots take it from the Bot difficulty setting (its menu, F1), and a
+ * server's console and web page change it too. H2_BOT_DIFFICULTY_FILE shares it between the programs on one PC
+ * (h2_bot_difficulty_follow below). ---- */
+enum { H2_BOTDIFF_AUTO, H2_BOTDIFF_EASY, H2_BOTDIFF_NORMAL, H2_BOTDIFF_HEROIC, H2_BOTDIFF_LEGENDARY, H2_BOTDIFF_MYTHIC };
+#define H2_BOTDIFF_MIXED 0x3E   /* the levels as bits (1 << level): easy to mythic; 0 = auto */
+#if BOT_PAD == 0
+volatile int g_h2_bot_difficulty;   /* the levels' bits */
+static const char *const s_diff_names[] = { "auto", "easy", "normal", "heroic", "legendary", "mythic" };
+/* "heroic", "mixed", "heroic,legendary,mythic" (commas, spaces, + or |): the levels' bits; anything else: auto */
+int h2_bot_difficulty_parse(const char *v)
+{
+    int mask = 0, i;
+    char w[24];
+    while (v && *v) {
+        size_t n = strcspn(v, ", +|\t\r\n");
+        if (n && n < sizeof w) {
+            memcpy(w, v, n); w[n] = 0;
+            if (!_stricmp(w, "mixed")) mask |= H2_BOTDIFF_MIXED;
+            else for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++) if (!_stricmp(w, s_diff_names[i])) mask |= 1 << i;
+        }
+        v += n;
+        if (*v) v++;
+    }
+    return mask;
+}
+const char *h2_bot_difficulty_name(int d)
+{
+    return d >= 0 && d < (int)(sizeof s_diff_names / sizeof s_diff_names[0]) ? s_diff_names[d] : "auto";
+}
+/* the levels' bits in bot_difficulty's words: "auto", one level, "mixed" (all five) or a list ("heroic,legendary") */
+void h2_bot_difficulty_text(int mask, char *out, size_t n)
+{
+    int i;
+    size_t at = 0;
+    if (!n) return;
+    out[0] = 0;
+    mask &= H2_BOTDIFF_MIXED;
+    if (!mask) { snprintf(out, n, "auto"); return; }
+    if (mask == H2_BOTDIFF_MIXED) { snprintf(out, n, "mixed"); return; }
+    for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++)
+        if ((mask & (1 << i)) && at < n) {
+            int w = snprintf(out + at, n - at, "%s%s", at ? "," : "", s_diff_names[i]);
+            if (w < 0) break;
+            at += (size_t)w;
+        }
+}
+/* the menus' Bot difficulty choice (0 auto, 1 easy .. 5 mythic, 6 mixed) as the levels' bits, and back: a list of
+ * some levels (a server.ini's) has Mixed's place */
+int h2_bot_difficulty_of_choice(int v) { return v <= 0 ? 0 : v >= 6 ? H2_BOTDIFF_MIXED : 1 << v; }
+int h2_bot_difficulty_choice(int mask)
+{
+    int v;
+    for (v = 0; v < 6; v++) if (h2_bot_difficulty_of_choice(v) == (mask & H2_BOTDIFF_MIXED)) return v;
+    return 6;
+}
+/* The bot difficulty shared by the programs on one PC: H2_BOT_DIFFICULTY_FILE names a text file holding it in
+ * bot_difficulty's words, one line ("mixed"). The launcher scripts give it to the game and to the servers they start,
+ * so the game's menu, a server's console or web page and the launcher's own command all set every bot's level. Each
+ * program reads the file again at most once a second while its bots play (dm_scores) or its menu shows, and writes it
+ * when the difficulty is changed there. Without it each program keeps its own setting. */
+const char *h2_bot_difficulty_file(void)
+{
+    static char path[MAX_PATH];
+    static int done;
+    if (!done) {
+        const char *e = getenv("H2_BOT_DIFFICULTY_FILE");
+        snprintf(path, sizeof path, "%s", e ? e : "");
+        done = 1;
+    }
+    return path[0] ? path : NULL;
+}
+/* reads the file (now: at once, else at most once a second); 1 when it changed g_h2_bot_difficulty. A line that is
+ * not a difficulty (an empty or half-written file) changes nothing. */
+int h2_bot_difficulty_follow(int now)
+{
+    static DWORD at;
+    const char *path = h2_bot_difficulty_file();
+    char line[128];
+    FILE *f;
+    int mask = -1;
+    DWORD t = GetTickCount();
+    if (!path || (!now && at && t - at < 1000)) return 0;
+    at = t | 1;
+    if ((f = fopen(path, "r")) == NULL) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char *v = line, *e;
+        while (*v == ' ' || *v == '\t') v++;
+        if (*v == '#' || *v == ';' || *v == '\r' || *v == '\n' || !*v) continue;
+        for (e = v + strlen(v); e > v && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t'); e--) e[-1] = 0;
+        mask = h2_bot_difficulty_parse(v);
+        if (!mask && _stricmp(v, "auto")) mask = -1;
+        break;
+    }
+    fclose(f);
+    if (mask < 0 || mask == g_h2_bot_difficulty) return 0;
+    g_h2_bot_difficulty = mask;
+    return 1;
+}
+/* a new difficulty from this program (the game's menu, a server's console or web page): the file first (written
+ * whole, then put in place, so a reader never sees half of it), then the setting */
+void h2_bot_difficulty_set(int mask)
+{
+    const char *path = h2_bot_difficulty_file();
+    mask &= H2_BOTDIFF_MIXED;
+    if (path) {
+        char tmp[MAX_PATH + 32], words[64];
+        FILE *f;
+        h2_bot_difficulty_text(mask, words, sizeof words);
+        snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
+        if ((f = fopen(tmp, "w")) != NULL) {
+            int ok = fprintf(f, "%s\n", words) > 0;
+            if (fclose(f) != 0) ok = 0;
+            if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
+        }
+    }
+    g_h2_bot_difficulty = mask;
+}
+#else
+extern volatile int g_h2_bot_difficulty;
+const char *h2_bot_difficulty_name(int d);
+int h2_bot_difficulty_follow(int now);
+#endif
+static int s_diff = H2_BOTDIFF_AUTO;  /* this bot's level this match (one drawn from the list) */
+static int s_diff_from;               /* the setting it was drawn from (a change during the match: drawn again) */
+static float s_skill_auto = 0.5f;     /* the learned skill (_challenge.txt): never a fixed level's */
+/* A match with a fixed level in it, even for a part, teaches nothing about fighting: its results come from another
+ * skill than the learned one (2026-12-29, the user: a fixed level must not touch what the bots learned). The skill,
+ * the weapon records, melee distances, vehicles' damage, pairing and objective tactics stay as they were; maps,
+ * routes, spots and where weapons lie are learned on. */
+static int s_fix_match;
+static int fight_learns(void) { return !s_mp || (!s_fix_match && !g_h2_bot_difficulty); }
+/* at each match start: a level drawn from the setting's list replaces the learned skill skill_load read. The draw has
+ * a generator of its own, seeded from this program's id, the clock and the bot's pad: rand() was never seeded, so
+ * every bot drew the same level every match (2026-12-28, a server's mixed: player 1 legendary, 2 heroic, 3 normal,
+ * 4 easy, never mythic). The seed goes through murmur3's finalizer: the bots of one server (one program, a copy of
+ * this file each, h2_bot_p2.c ..) draw at the same moment, and seeds that close made xorshift's first numbers alike
+ * (three bots of one server all normal). */
+static uint32_t skill_mix(uint32_t h)
+{
+    h ^= h >> 16; h *= 0x85EBCA6Bu;
+    h ^= h >> 13; h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return h;
+}
+static unsigned skill_rand(void)
+{
+    static uint32_t x;
+    if (!x) {
+        x = skill_mix(skill_mix((uint32_t)GetTickCount() ^ ((uint32_t)GetCurrentProcessId() * 2654435761u)) ^
+                      ((uint32_t)(BOT_PAD + 1) * 0x27D4EB2Fu) ^ (uint32_t)(uintptr_t)&x);
+        if (!x) x = 0x9E3779B9u;
+    }
+    x ^= x << 13;          /* xorshift32 */
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
+static void skill_pick(void)
+{
+    static const float lv[] = { 0.2f, 0.5f, 0.75f, 1.0f, 1.35f };   /* easy, normal, heroic, legendary, mythic */
+    int mask = g_h2_bot_difficulty, n = 0, i, k;
+    s_diff_from = mask;
+    for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++) if (mask & (1 << i)) n++;
+    s_diff = H2_BOTDIFF_AUTO;
+    s_skill = s_skill_auto;
+    if (n) {
+        s_fix_match = 1;
+        k = (int)(skill_rand() % (unsigned)n);
+        for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++) if ((mask & (1 << i)) && k-- == 0) { s_diff = i; break; }
+        s_skill = lv[s_diff - H2_BOTDIFF_EASY];
+    }
+}
+
+/* past 1.0 (mythic) the reaction floor drops from 150 to 70 ms and turns, side-steps and grenades go on getting
+ * faster up to a cap (a faster turn than that overshoots); head aim (sk_head) stays at legendary's */
+static float sk_react(void)
+{
+    float r = 350.0f - 400.0f * s_skill, lo = s_skill > 1.0f ? 70.0f : 150.0f;
+    return r < lo ? lo : r > 350.0f ? 350.0f : r;
+}
+static float sk_lv(float cap) { return s_skill < cap ? s_skill : cap; }
+static float sk_turn(void) { return DMK ? 1.3f - 0.6f * sk_lv(1.25f) : 1.0f; }      /* x the turn setting: smaller turns faster */
+static float sk_strafe(void) { return DMK ? 1.4f - 0.8f * sk_lv(1.2f) : 1.0f; }     /* x the strafe interval */
+static float sk_grenade(void) { return DMK ? 1.4f - 0.8f * sk_lv(1.2f) : 1.0f; }    /* x the grenade interval */
 /* where a unit's head is: the node its animation graph calls "head" (the string id is the same in every map), out of the
  * object's node matrices (+0x114: u16 size, u16 offset; 52 bytes each, the position last) */
 static int s_head_aim;      /* solo: this step's aim is at a head */
@@ -4044,7 +4236,7 @@ static void hunter_aim(const Enemy *t, DWORD now, V3 *at)
     if (hunter_part(t->obj, cur, &h)) { at->x += h.x - t->at.x; at->y += h.y - t->at.y; at->z += h.z - t->at.z; }
     else { static DWORD bad; if (now - bad > 15000) { bad = now; bot_log("[BOT] hunter: its parts could not be read (%08X)\n", MEM32(t->obj + 0x114)); } }
 }
-static float sk_head(void) { return DMK && s_skill > 0.55f ? 0.2f * (s_skill - 0.55f) / 0.45f : 0.0f; }   /* up from the centre */
+static float sk_head(void) { return DMK && s_skill > 0.55f ? 0.2f * (sk_lv(1.0f) - 0.55f) / 0.45f : 0.0f; }   /* up from the centre */
 
 static int botset_has(const char *n)
 {
@@ -4269,7 +4461,7 @@ static void skill_load(void)
     mem_file(path, sizeof path, "_challenge");
     mem_lock();
     if ((f = fopen(path, "r")) != NULL) {
-        while (fgets(line, sizeof line, f)) if (sscanf(line, "skill %f", &v) == 1 && v >= 0.0f && v <= 1.0f) s_skill = v;
+        while (fgets(line, sizeof line, f)) if (sscanf(line, "skill %f", &v) == 1 && v >= 0.0f && v <= 1.0f) s_skill_auto = v;
         fclose(f);
     }
     mem_unlock();
@@ -4280,9 +4472,11 @@ static void chal_match_start(DWORD now)
     s_vh_open = 1; s_match_t = now;
     s_vh_kills = s_vh_deaths = s_vb_kills = s_vb_deaths = s_vh_top = s_vh_mine = s_vh_n = s_vh_named = 0;
     s_vh_humans = 0;
+    s_lvl_said = s_fix_match = 0;
     memset(s_up_t, 0, sizeof s_up_t);
     botset_load();
     skill_load();
+    skill_pick();
     for (i = 0; i < s_wsp_n; i++) s_wsp[i].taken_t = 0;
     /* the power weapons it knows from matches before: remembered as seen, so it goes for them when it wants one */
     for (i = 0; i < s_wsp_n && s_wseen_n < 12; i++) {
@@ -4291,9 +4485,10 @@ static void chal_match_start(DWORD now)
         ws = &s_wseen[s_wseen_n++];
         ws->k = s_wsp[i].k; ws->at = s_wsp[i].at; ws->t = now; ws->went = 0; ws->trip = 0;
     }
-    bot_log("[BOT] challenge: match start, skill %.2f (reaction %.0f ms, turn x%.2f, strafe every x%.2f, grenades every x%.2f, "
-            "head aim +%.2f); %d weapon spots and %d bot names known\n", s_skill, sk_react(), sk_turn(), sk_strafe(), sk_grenade(),
-            sk_head(), s_wsp_n, s_botset_n);
+    bot_log("[BOT] challenge: match start, difficulty %s%s, skill %.2f (reaction %.0f ms, turn x%.2f, strafe every x%.2f, "
+            "grenades every x%.2f, head aim +%.2f); %d weapon spots and %d bot names known\n", h2_bot_difficulty_name(s_diff),
+            (g_h2_bot_difficulty & (g_h2_bot_difficulty - 1)) ? " (drawn from the list)" : "", s_skill, sk_react(), sk_turn(),
+            sk_strafe(), sk_grenade(), sk_head(), s_wsp_n, s_botset_n);
 }
 /* the match is over: the record, the rivals, the skill */
 static void chal_match_end(DWORD now, const char *why)
@@ -4306,7 +4501,7 @@ static void chal_match_end(DWORD now, const char *why)
     if (!s_vh_open) return;
     s_vh_open = 0;
     if (mins < 1.0f) return;   /* a scoreboard left over from the last map, not a match */
-    for (i = 0; i < WK_N; i++) {   /* this match's weapon record goes on to the next one on this map */
+    for (i = 0; i < WK_N && !s_fix_match; i++) {   /* this match's weapon record goes on to the next one on this map */
         s_wrec_k[i] = s_wrec_k[i] * 0.9f + s_wk_kills[i];
         s_wrec_d[i] = s_wrec_d[i] * 0.9f + s_wk_deaths[i];
     }
@@ -4317,15 +4512,17 @@ static void chal_match_end(DWORD now, const char *why)
                 why, mins, s_vb_kills, s_vb_deaths, s_skill);
         return;
     }
-    /* humans out-scored this bot: harder; this bot out-scored them: a little easier (four bots: up to 4 steps a match) */
+    /* humans out-scored this bot: harder; this bot out-scored them: a little easier (four bots: up to 4 steps a match).
+     * A fixed difficulty: the learned level stays as it was, and its file is not written at all */
     if (s_vh_top > s_vh_mine) delta = s_vh_top >= s_vh_mine + 5 ? 0.02f : 0.01f;
     else if (s_vh_mine > s_vh_top) delta = -0.005f;
+    if (s_fix_match) delta = 0;
     mem_file(path, sizeof path, "_challenge");
     mem_lock();
     if ((f = fopen(path, "r")) != NULL) {
         float v;
         while (fgets(line, sizeof line, f)) {
-            if (sscanf(line, "skill %f", &v) == 1 && v >= 0.0f && v <= 1.0f) s_skill = v;
+            if (sscanf(line, "skill %f", &v) == 1 && v >= 0.0f && v <= 1.0f) s_skill_auto = v;
             else if (!strncmp(line, "match ", 6)) {
                 if (n == 80) { memmove(keep, keep + 1, sizeof keep[0] * 79); n--; }
                 snprintf(keep[n++], sizeof keep[0], "%s", line);
@@ -4333,8 +4530,8 @@ static void chal_match_end(DWORD now, const char *why)
         }
         fclose(f);
     }
-    s_skill = clampf(s_skill + delta, 0.2f, 1.0f);
-    if ((f = fopen(path, "w")) != NULL) {
+    if (!s_fix_match) s_skill = s_skill_auto = clampf(s_skill_auto + delta, 0.2f, 1.0f);
+    if (!s_fix_match && (f = fopen(path, "w")) != NULL) {
         fprintf(f, "# Halo 2 bots against humans (written by the bots). skill: 0.2 easy, 0.5 the start, 1.0 the hardest fair level\n");
         fprintf(f, "skill %.3f\n", s_skill);
         for (i = n >= 79 ? n - 79 : 0; i < n; i++) fputs(keep[i], f);
@@ -4346,7 +4543,7 @@ static void chal_match_end(DWORD now, const char *why)
         fclose(f);
     }
 #if BOT_PAD == 0
-    hub_push("_challenge", path);
+    if (!s_fix_match) hub_push("_challenge", path);
 #endif
     /* each human's record against the bots, all matches */
     mem_file(path, sizeof path, "_rivals");
@@ -4487,6 +4684,11 @@ static int tm_slot_team(int slot)
     uint32_t e = dm_datum(slot);
     return e && MEM16(e) ? (int16_t)MEM16(e + 0xC0) : -1;
 }
+static const char *tm_color(int team)
+{
+    static const char *tn[] = { "red", "blue", "yellow", "green", "purple", "orange", "brown", "pink" };
+    return team >= 0 && team < 8 ? tn[team] : "?";
+}
 static uint32_t tm_slot_obj(int slot)   /* its live body, 0 if dead */
 {
     uint32_t e = dm_datum(slot), o;
@@ -4512,8 +4714,10 @@ static void tm_spot(int slot, uint32_t unit, V3 at, int src, DWORD now)
 }
 static void tm_match_end(void)
 {
-    s_tm_pk = s_tm_pk * 0.9f + s_tm_kp; s_tm_pd = s_tm_pd * 0.9f + s_tm_dp;
-    s_tm_ak = s_tm_ak * 0.9f + s_tm_ka; s_tm_ad = s_tm_ad * 0.9f + s_tm_da;
+    if (!s_fix_match) {
+        s_tm_pk = s_tm_pk * 0.9f + s_tm_kp; s_tm_pd = s_tm_pd * 0.9f + s_tm_dp;
+        s_tm_ak = s_tm_ak * 0.9f + s_tm_ka; s_tm_ad = s_tm_ad * 0.9f + s_tm_da;
+    }
     if (s_tm_kp + s_tm_dp + s_tm_ka + s_tm_da)
         bot_log("[BOT] team: this match %d kills / %d deaths with a teammate near, %d / %d alone (learned on this map: %.1f/%.1f paired, %.1f/%.1f alone; tether %.0f)\n",
                 s_tm_kp, s_tm_dp, s_tm_ka, s_tm_da, s_tm_pk, s_tm_pd, s_tm_ak, s_tm_ad, tm_tether());
@@ -4849,8 +5053,25 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
         bot_log("[BOT] slayer: new match (scores back to 0, table %08X): what I knew of the others is forgotten\n", MEM32(0x52D898));
     }
     s_score_sum = sum; s_kill_sum = ksum;
+    h2_bot_difficulty_follow(0);
     if (!s_vh_open) chal_match_start(now);
+    else if (s_diff_from != g_h2_bot_difficulty) {   /* the setting changed during the match: a new level now */
+        skill_load();                                /* the learned level, for auto */
+        skill_pick();
+        bot_log("[BOT] challenge: the difficulty changed during the match: now %s, skill %.2f (reaction %.0f ms)\n",
+                h2_bot_difficulty_name(s_diff), s_skill, sk_react());
+        s_lvl_said = 0;
+    }
     if (s_my_slot >= 0) botset_add(dm_name(s_my_slot), 1);   /* its own name: a bot (for the other bots on this PC) */
+    if (!s_lvl_said && s_my_slot >= 0 && strcmp(dm_name(s_my_slot), "?")) {
+        /* who has which level, once a match: the match start line comes before the bot knows its own slot, so it
+         * cannot name the bot; this one can (grep "[BOT] level:" over the bot logs for the whole lobby) */
+        int t = s_team ? tm_slot_team(s_my_slot) : -1;
+        if (s_team && (t < 0 || t >= 8)) t = s_tm_my;   /* a joining PC's bots: the slot has no team there, the team code knows it */
+        s_lvl_said = 1;
+        bot_log("[BOT] level: %s%s%s is %s this match (skill %.2f)\n", dm_name(s_my_slot), t >= 0 ? " on " : "",
+                t >= 0 ? tm_color(t) : "", h2_bot_difficulty_name(s_diff), s_skill);
+    }
     {   /* the humans in this match and the best human score */
         static char said[160];
         char who[160];
@@ -5547,6 +5768,7 @@ static int obl_pick(int c)
 static void obl_result(int c, int a, int ok, const char *why)
 {
     if (a < 0 || a >= s_obl_def[c].arms) return;
+    if (!fight_learns()) return;
     if (ok) s_obl_ok[c][a]++; else s_obl_fail[c][a]++;
     s_mem_dirty = 1;
     bot_log("[BOT] learn: %s: \"%s\" %s (%s): now %d good of %d\n", s_obl_def[c].key, s_obl_def[c].name[a], ok ? "worked" : "failed",
@@ -10333,7 +10555,7 @@ corner_done: ;
         static uint32_t rl_unit = 0xFFFFFFFFu;
         static float rl_hp;
         if (vo && seat_nogun(vt, seat_role(mine, vo, NULL, NULL))) {
-            VVal *vv = vval_get(vt, 1);
+            VVal *vv = fight_learns() ? vval_get(vt, 1) : NULL;
             float hp = MEMF(target->obj + 0xF0) + MEMF(target->obj + 0xEC);
             if (vv) {
                 if (now - rl_last < 300) vv->secs += (now - rl_last) / 1000.0f;
@@ -10385,7 +10607,7 @@ corner_done: ;
                 s_proj_until = now + 400;
                 if (in_vehicle) {
                     static DWORD vv_last, vv_said;
-                    VVal *vv = vval_get(s_aim_key, 1);
+                    VVal *vv = fight_learns() ? vval_get(s_aim_key, 1) : NULL;
                     if (vv) {
                         if (now - vv_last < 300) vv->secs += (now - vv_last) / 1000.0f;
                         if (target->unit == s_hurt_unit && hp < s_hurt_hp - 0.02f) vv->dmg += s_hurt_hp - hp;

@@ -458,6 +458,19 @@ every map including the Map Pack), local or over System Link.
 - They get harder as you beat them: each bot has a skill level that rises while human players
   out-score it (faster reactions and turns, more strafing and grenades, better aim with
   precision weapons) and eases back when it is far ahead.
+- **Difficulty**: **Bot difficulty** in the F1 menu (GAMEPLAY) sets the level for the bots you add
+  with Y: Auto (the default, the learning level above), Easy, Normal, Heroic, Legendary (the hardest
+  fair level), Mythic (faster reactions and turns than a person) or Mixed (each bot draws one of
+  Easy to Mythic). Bots in a match draw their level again at once.
+- On anything but Auto the bots **stop learning to fight**: their skill, weapon records, melee and
+  team tactics stay as they were until you go back to Auto, and nothing learned is lost. They still
+  learn maps and routes. The menus and the server ask before leaving Auto.
+- On a server it is `bot_difficulty` in `[server]` (`auto`, `easy` ... `mythic`, `mixed`, or a list
+  such as `heroic,legendary,mythic`, from which each bot draws its level at every match start),
+  `set bot_difficulty` in its console, or Bot difficulty on its web page.
+- `H2_BOT_DIFFICULTY_FILE` names a file (one line, such as `mixed`) through which the game and
+  the servers on one PC share the setting: whichever of them changes it, the others take it
+  within a second.
 - They drive, fly and man turrets, and choose weapons by how they have done with them.
 - From 1.2.5 they play as a team and go for the objective: flags, bombs, hills, the ball and territories.
 - Names come from `data\bot_names.txt` (one per line) or a built-in list.
