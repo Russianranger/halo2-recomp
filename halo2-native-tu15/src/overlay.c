@@ -133,8 +133,10 @@ static UiHit s_hits[160];                                              /* CONTRO
 static int s_nhits;
 static RECT s_quit_r[2];                                               /* NO, YES */
 
-/* The game's frame rate in the top-left corner of the picture (settings.ini [display] show_fps=1, or
- * RECOMP_DEBUG_FPS=1, set by the dev launchers; debug and capture builds only since 1.2.7),
+/* The game's frame rate in the top-left corner of the picture: settings.ini [display] fps_counter=1, typed in by hand,
+ * no menu or settings program has it (the user, 2026-12-29). Debug and capture builds also take show_fps=1 or
+ * RECOMP_DEBUG_FPS=1 (the dev launchers); players' files may still hold a show_fps=1 from the menu of 1.2.6 and older,
+ * so a player build does not read that one. It is
  * updated twice a second -- green at 55+, yellow at 28+, red below. A small
  * layered window of its own, under the F1 menu, letting the mouse through. */
 extern uint32_t halo2_gpu_flip_count(void);
@@ -240,15 +242,19 @@ static void fps_tick(void)
 
 static void fps_create(HINSTANCE inst)
 {
-#if defined(H2_RELEASE) && !defined(H2_BUGCAPTURE)
-    (void)inst;         /* a player build has no counter */
-#else
-    const char *e = getenv("RECOMP_DEBUG_FPS");
     char ini[MAX_PATH];
+    int on;
     WNDCLASSA wc;
     ini[0] = 0;
     halo2_settings_ini_path(ini, sizeof ini);
-    if (!(e && e[0] == '1') && !(ini[0] && GetPrivateProfileIntA("display", "show_fps", 0, ini)))
+    on = ini[0] && GetPrivateProfileIntA("display", "fps_counter", 0, ini) == 1;
+#if !defined(H2_RELEASE) || defined(H2_BUGCAPTURE)
+    {
+        const char *e = getenv("RECOMP_DEBUG_FPS");
+        if ((e && e[0] == '1') || (ini[0] && GetPrivateProfileIntA("display", "show_fps", 0, ini))) on = 1;
+    }
+#endif
+    if (!on)
         return;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = DefWindowProcA;
@@ -258,7 +264,6 @@ static void fps_create(HINSTANCE inst)
     s_fps_hwnd = CreateWindowExA(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
                                  "Halo2NativeFps", "FPS", WS_POPUP, 0, 0, 16, 16, s_game, NULL, inst, NULL);
     fprintf(stderr, "[OVERLAY] FPS counter %s\n", s_fps_hwnd ? "on" : "could not be created");
-#endif
 }
 
 /* Notices (co-op: the other player left, the games went out of sync): one line of text in a dark box at the top

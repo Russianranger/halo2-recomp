@@ -72,12 +72,14 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
        S_GYRO, S_GSENS, S_GINVX, S_GINVY, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
-       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP, S_BOTDIFF,
+       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP, S_BOTDIFF, S_FPSCOUNTER,
        S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO,
        S_PAD, S_PADLAST = S_PAD + H2P_COUNT - 1, S_ALL };
 /* pad_*: the player's own controller buttons, in h2_padmap.h's order (the PC's CONTROLLER tab) */
 /* mic_*: the microphone (voice chat; the user, 2026-12-28): off until the player turns it on, 1 always on, 2 push to
  * talk (toolkit usb_xblc.c). */
+/* fps_counter: the frame rate in a player build, only by editing settings.txt with the game closed: not a row anywhere
+ * (the user, 2026-12-29). Not show_fps, which the menus of 1.2.6 and older may have left on. */
 /* systemlink_coop: System Link campaign co-op, on as in the Windows build (h2_coop.c); not a row anywhere */
 /* fullscreen, xlinkkai, syslink_consoles (the user, 2026-12-22: the Halo 2 Settings app, settings_app.py; the Linux
  * game only, not rows here): read once at the start (app_menu_saved, app_linux.c). */
@@ -154,6 +156,7 @@ static Setting s_set[S_ALL] = {
     { "aa", 0, 0, 1, 1 },               /* 1 SMAA (vk_smaa.c) */
     { "systemlink_coop", 1, 0, 1, 1 },
     { "bot_difficulty", 0, 0, 6, 1 },  /* the PC's Bot difficulty (h2_bot.c): 0 auto, 1 easy .. 5 mythic, 6 mixed */
+    { "fps_counter", 0, 0, 1, 1 },
     { "mic_mode", 0, 0, 2, 1 },
     { "mic_volume", 100, 25, 300, 25 },
     { "mic_auto", 1, 0, 1, 1 },

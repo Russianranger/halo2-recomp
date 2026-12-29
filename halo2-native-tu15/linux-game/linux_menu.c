@@ -1088,16 +1088,12 @@ static int s_fps_shown = -1;
 static uint32_t s_fps_frames;
 static uint64_t s_fps_t;
 
-static int fps_setting(void)
+static int fps_setting(void)            /* fps_counter: settings.txt only, no row (app_menu.c) */
 {
 #ifdef H2_BUGCAPTURE
-    int i, n = app_menu_setting_count(), v = 0;
-    for (i = 0; i < n; i++) {
-        const char *name = app_menu_setting(i, &v, NULL, NULL, NULL);
-        if (name && !strcmp(name, "show_fps")) return v;
-    }
+    if (app_menu_value("show_fps") == 1) return 1;
 #endif
-    return 0;
+    return app_menu_value("fps_counter") == 1;
 }
 
 static int fps_overlay(uint32_t sh, VkrOverlay *o)

@@ -271,12 +271,12 @@ public class MainActivity extends SDLActivity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    /* a test build (build_apk.sh, H2_DEBUGGABLE=1): only those have the frame rate display (1.2.7) */
+    /* a test build (build_apk.sh, H2_DEBUGGABLE=1): only those have the menu's Display FPS (1.2.7) */
     boolean isDebugApp() {
         return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
-    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left
+    /* The menu's Display FPS, or fps_counter=1 written in settings.txt by hand (any build): frames shown per second (the renderer's presents, nativeFrameCount), in the top left
      * corner over the game, twice a second. Green at 55 and up, yellow from 28, red below (the PC's debug counter). */
     private void fpsStart() {
         mFps = new TextView(this);
@@ -296,7 +296,7 @@ public class MainActivity extends SDLActivity {
                 int on, frames;
                 mapsTick();
                 voteTick();
-                try { on = isDebugApp() ? nativeSettingValue("show_fps") : 0; frames = nativeFrameCount(); }
+                try { on = nativeSettingValue("fps_counter") == 1 || (isDebugApp() && nativeSettingValue("show_fps") == 1) ? 1 : 0; frames = nativeFrameCount(); }
                 catch (Throwable t) { on = 0; frames = 0; }
                 long now = android.os.SystemClock.uptimeMillis();
                 if (on == 1) {
