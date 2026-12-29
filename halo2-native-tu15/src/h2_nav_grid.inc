@@ -562,6 +562,7 @@ static int ng_plan(int a, int b)
         for (k = 0; k < 8; k++) open += g_h2_ng[cur].e[k] >= 0 && !g_h2_ng[cur].t[k];
         for (k = 0; k < 9; k++) {
             int nb = g_h2_ng[cur].e[k], c2, ob = g_h2_ng[cur].t[k] & NG_OBJ, ty = g_h2_ng[cur].t[k] & ~NG_OBJ;
+            if (k == 8 && g_h2_ng[cur].t[8] == 3 && s_ob_carry) continue;      /* nobody teleports with the flag in hand (2026-12-28 Beaver Creek: three carriers stood on the pad till they lost it) */
             if (k == 8 && g_h2_ng[cur].t[8] == 6 && now_ - s_visible_t < 4000) continue;      /* not over a swinging machine under fire */
             float cost;
             if (nb < 0 || nb >= n || s_ng_closed[nb]) continue;

@@ -7879,7 +7879,7 @@ static void bot_step(DWORD now)
          * see standing on the map: no knowledge of players. */
         /* not on the way to a flag, ball or bomb: on foot it knows the way now, driving it got stuck (2026-12-24: Coagulation,
          * Containment, Waterworks: 20 to 45 driving stucks and hardly a flag taken in 4 minutes) */
-        if (s_mp && !(s_ob_urgent && ng_on()) && s_drive_idx == NONE_IDX && !in_vehicle && SET(S_VEH) != 0 && mode != BOT_HOLD && mode != BOT_OFF &&
+        if (s_mp && !s_ob_carry && !(s_ob_urgent && ng_on()) && s_drive_idx == NONE_IDX && !in_vehicle && SET(S_VEH) != 0 && mode != BOT_HOLD && mode != BOT_OFF &&
             s_hijack_idx == NONE_IDX && s_flip_idx == NONE_IDX && MEMF(mine + 0xF0) > 0.5f && (!target || target->d > 20.0f) &&
             now - s_drive_scan > 1000) {
             float d, r = guide_veh_range(target != NULL);
@@ -7965,8 +7965,14 @@ static void bot_step(DWORD now)
             }
         }
         if (s_walk_out && s_push_t && !in_vehicle) s_hijack_idx = s_drive_idx = s_flip_idx = s_pick_idx = NONE_IDX;      /* only the way out counts now */
+        /* the flag, ball or bomb in its hands: the game lets a carrier neither drive nor man a gun (2026-12-28 District: 4 tries on
+         * a turret, 12 s on the way home): no vehicle, turret or steal, and one it was heading for is dropped */
+        if (s_ob_carry && !in_vehicle && (s_hijack_idx != NONE_IDX || s_drive_idx != NONE_IDX || s_flip_idx != NONE_IDX)) {
+            bot_log("[BOT] objectives: carrying: leaving the vehicle or gun it was heading for\n");
+            s_hijack_idx = s_drive_idx = s_flip_idx = NONE_IDX; s_drive_keep = 0;
+        }
         if (s_push_end && !in_vehicle && !((flood_drive() || cliffs_out()) && dist3d(me, s_push_at) > 14.0f)) s_hijack_idx = s_drive_idx = s_flip_idx = NONE_IDX;
-        if (!s_push_end && s_hijack_idx == NONE_IDX && s_drive_idx == NONE_IDX && s_flip_idx == NONE_IDX && !in_vehicle && SET(S_HIJACK) != 0 &&
+        if (!s_push_end && !s_ob_carry && s_hijack_idx == NONE_IDX && s_drive_idx == NONE_IDX && s_flip_idx == NONE_IDX && !in_vehicle && SET(S_HIJACK) != 0 &&
             mode != BOT_HOLD && mode != BOT_OFF && MEMF(mine + 0xF0) > 0.4f && now - s_hijack_scan > 500) {
             float d;
             uint32_t v;
@@ -7999,7 +8005,7 @@ static void bot_step(DWORD now)
         {
             static DWORD turret_scan;
             Enemy *ne = target ? target : hidden;
-            if (!s_push_end && s_hijack_idx == NONE_IDX && s_drive_idx == NONE_IDX && s_flip_idx == NONE_IDX && !in_vehicle && SET(S_TURRETS) != 0 &&
+            if (!s_push_end && !s_ob_carry && s_hijack_idx == NONE_IDX && s_drive_idx == NONE_IDX && s_flip_idx == NONE_IDX && !in_vehicle && SET(S_TURRETS) != 0 &&
                 ne && ne->d > 10.0f && ne->d < 45.0f && mode != BOT_HOLD && mode != BOT_OFF && MEMF(mine + 0xF0) > 0.5f &&
                 now - turret_scan > 1000) {
                 float d;
@@ -8042,7 +8048,7 @@ static void bot_step(DWORD now)
             s_flip_idx = NONE_IDX;
         }
     }
-    if (s_flip_idx == NONE_IDX && s_drive_idx == NONE_IDX && !in_vehicle && !target && n_en == 0 && SET(S_VEH) != 0 &&
+    if (s_flip_idx == NONE_IDX && !s_ob_carry && s_drive_idx == NONE_IDX && !in_vehicle && !target && n_en == 0 && SET(S_VEH) != 0 &&
         (!leader || MEM32(leader + 0x14) == NONE_IDX) && mode != BOT_HOLD && mode != BOT_OFF && now - s_flip_scan > 1000) {
         float d;
         uint32_t v;
