@@ -77,12 +77,15 @@ static void extras_page_shown(void);
 static const char *const TABS[8] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "CONTROLS", "EXTRAS" };
 static const int TAB_ICON[8] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
                                  UI_ICON_CONTROLS, UI_ICON_KEYS, UI_ICON_EXTRAS };
-/* The settings tabs' art panel titles, and the help box's text while no setting is selected. */
-static const char *const PAGE_TITLE[6] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller" };
-static const char *const PAGE_ABOUT[6] = {
+/* The settings tabs' art panel titles, and the help box's text while no setting is selected. Only the settings
+ * pages draw them, but one for every tab: draw_settings reads s_page again for the art panel, and a tab change between
+ * that and the page's own check (moving quickly to EXTRAS) read past the end (ipkpjersi, #78). */
+static const char *const PAGE_TITLE[8] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller", "Controls", "Extras" };
+static const char *const PAGE_ABOUT[8] = {
     "How the game fills your screen.", "Picture quality and smoothness.",
     "The view, the HUD and the language.", "Playing with others over System Link.",
     "Volume, speakers and the room's echo.", "Which button does what while you play.",
+    "Keys and mouse.", "Your Map Pack disc's maps and bonus videos.",
 };
 
 static HWND s_game, s_hwnd;
@@ -954,12 +957,28 @@ int halo2_overlay_active(void)
     return InterlockedCompareExchange(&s_mode, 0, 0) != MODE_NONE;
 }
 
+/* Under Wine (Proton) a window that covers its whole monitor is made a fullscreen window, and with the game fullscreen
+ * the overlay covered it too: KWin then kept swapping the two fullscreen windows, and the picture flickered between the
+ * game and the menu (2026-12-28; windowed it did not). There the overlay stops one pixel short of the bottom. */
+static void wine_not_fullscreen(RECT *r)
+{
+    static int wine = -1;
+    MONITORINFO mi;
+    if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+    mi.cbSize = sizeof mi;
+    if (!wine || !GetMonitorInfoA(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    if (r->left <= mi.rcMonitor.left && r->top <= mi.rcMonitor.top && r->right >= mi.rcMonitor.right &&
+        r->bottom >= mi.rcMonitor.bottom)
+        r->bottom = mi.rcMonitor.bottom - 1;
+}
+
 static void layout_overlay(HWND owner)
 {
     RECT r;
     if (!s_hwnd || !owner || !GetClientRect(owner, &r))
         return;
     MapWindowPoints(owner, NULL, (POINT *)&r, 2);
+    wine_not_fullscreen(&r);
     SetWindowPos(s_hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
@@ -2040,14 +2059,38 @@ static void paint(void)
         ReleaseDC(s_hwnd, hdc);
         return;
     }
-    bm = CreateCompatibleBitmap(hdc, w, h);
-    old = SelectObject(mem, bm);
+    {   /* Every pixel opaque, and the whole window at the constant alpha (2026-12-28). GDI leaves each pixel's alpha
+         * at 0, which Windows ignores without AC_SRC_ALPHA; but this window is the quit prompt's too, whose
+         * per-pixel alpha makes Wine give it an ARGB visual, and from then on the compositor (KWin under
+         * Proton) showed the settings' zero alphas as they are: after one quit prompt, F1 opened an invisible menu
+         * that still took the input. */
+        BITMAPINFO bi;
+        unsigned int *px = NULL;
+        size_t i, n = (size_t)w * h;
+        memset(&bi, 0, sizeof bi);
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bm = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        if (!bm || !px) {
+            if (bm) DeleteObject(bm);
+            DeleteDC(mem);
+            ReleaseDC(s_hwnd, hdc);
+            return;
+        }
+        old = SelectObject(mem, bm);
 #ifndef H2_DOWNLOADER
-    if (video_playing())
-        extras_draw_player(mem, &cr);          /* a bonus video over the whole picture */
-    else
+        if (video_playing())
+            extras_draw_player(mem, &cr);      /* a bonus video over the whole picture */
+        else
 #endif
-    draw_settings(mem, w, h);
+        draw_settings(mem, w, h);
+        GdiFlush();
+        for (i = 0; i < n; i++)
+            px[i] |= 0xFF000000u;
+    }
     size.cx = w;
     size.cy = h;
     src.x = src.y = 0;
@@ -2055,6 +2098,7 @@ static void paint(void)
     memset(&blend, 0, sizeof blend);
     blend.BlendOp = AC_SRC_OVER;
     blend.SourceConstantAlpha = video_playing() ? 255 : 242;
+    blend.AlphaFormat = AC_SRC_ALPHA;           /* the pixels' alpha (all opaque) times the constant */
     UpdateLayeredWindow(s_hwnd, hdc, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
     SelectObject(mem, old);
     DeleteObject(bm);
