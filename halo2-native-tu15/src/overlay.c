@@ -65,24 +65,24 @@ enum { MODE_NONE, MODE_QUIT, MODE_SET, MODE_BUILD, MODE_VOTE };   /* VOTE: the s
 /* gpu/d3d11_backend.c: the first-start shader build (rc_prebuild_scan). */
 int halo2_shader_build_status(int *done, int *total);
 void halo2_shader_build_background(void);
-/* The first five pages are the table's tabs (SU_TAB_*). */
+/* The first six pages are the table's tabs (SU_TAB_*). */
 #ifndef H2_DOWNLOADER
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_CONTROLS, PAGE_EXTRAS, PAGE_COUNT };
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_EXTRAS, PAGE_COUNT };
 #else
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_CONTROLS, PAGE_COUNT, PAGE_EXTRAS = -100 };
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_COUNT, PAGE_EXTRAS = -100 };
 #endif
 enum { M_AIM, M_SENS, M_INV };
 static void extras_page_shown(void);
 
-static const char *const TABS[7] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLS", "EXTRAS" };
-static const int TAB_ICON[7] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
-                                 UI_ICON_CONTROLS, UI_ICON_EXTRAS };
+static const char *const TABS[8] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "CONTROLS", "EXTRAS" };
+static const int TAB_ICON[8] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
+                                 UI_ICON_CONTROLS, UI_ICON_KEYS, UI_ICON_EXTRAS };
 /* The settings tabs' art panel titles, and the help box's text while no setting is selected. */
-static const char *const PAGE_TITLE[5] = { "Display", "Graphics", "Gameplay", "Network", "Audio" };
-static const char *const PAGE_ABOUT[5] = {
+static const char *const PAGE_TITLE[6] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller" };
+static const char *const PAGE_ABOUT[6] = {
     "How the game fills your screen.", "Picture quality and smoothness.",
     "The view, the HUD and the language.", "Playing with others over System Link.",
-    "Volume, speakers and the room's echo.",
+    "Volume, speakers and the room's echo.", "Which button does what while you play.",
 };
 
 static HWND s_game, s_hwnd;
@@ -122,6 +122,7 @@ static RECT s_upd_r;            /* the UPDATE button, in window coordinates */
 static RECT s_tab_r[6];
 static RECT s_row_r[SU_COUNT], s_prev_r[SU_COUNT], s_next_r[SU_COUNT];   /* a settings tab */
 static RECT s_btn_r[2];                                                /* CLOSE MENU, QUIT GAME (every tab) */
+static RECT s_padreset_r;                                             /* CONTROLLER page: Reset to Default */
 static UiHit s_hits[160];                                              /* CONTROLS page */
 static int s_nhits;
 static RECT s_quit_r[2];                                               /* NO, YES */
@@ -1317,9 +1318,11 @@ static void prompt_no(void)
 
 static int opt_page(void) { return s_page >= 0 && s_page < PAGE_CONTROLS; }
 static void page_ids(void) { s_nids = opt_page() ? su_tab_rows(s_page, s_ids, SU_COUNT) : 0; }
-static int row_close(void) { return s_nids; }
-static int row_quit(void) { return s_nids + 1; }
-static int row_update(void) { return s_nids + 2; }
+/* the CONTROLLER tab's Reset to Default, under its settings */
+static int row_padreset(void) { return s_page == PAGE_PAD ? s_nids : -100; }
+static int row_close(void) { return s_nids + (s_page == PAGE_PAD); }
+static int row_quit(void) { return row_close() + 1; }
+static int row_update(void) { return row_close() + 2; }
 
 static void open_settings(void)
 {
@@ -1352,7 +1355,7 @@ static int clamp_to(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi :
 static int page_rows(void)
 {
     if (s_page == PAGE_EXTRAS) return 5;          /* the videos (extras.c); only installed ones are selected */
-    if (s_page == PAGE_CONTROLS) return ui_controls_rows() + 1;   /* + RESET TO DEFAULT */
+    if (s_page == PAGE_CONTROLS) return ui_controls_rows() + 2;   /* + Reset to Default, Clear All */
     return s_nids + 2 + update_available();      /* the settings, CLOSE MENU, QUIT GAME, UPDATE */
 }
 
@@ -1533,7 +1536,36 @@ static void bind_key(const char *name)
 /* The CONTROLS page's RESET TO DEFAULT (the row under the mouse settings): every key back to the install's
  * keymap.ini, and the three mouse settings to their defaults. It asks once more (a second press). */
 static int s_reset_armed;
+static int s_clear_armed;       /* Clear All asks once more too */
 static int row_reset(void) { return kb_action_count + UI_MOUSE_ROWS; }
+static int row_clear(void) { return row_reset() + 1; }
+
+/* the controls page's Clear All: no key on any action, for a player who sets every one. The menus keep working:
+ * h2_keys.c gives them the arrows, Enter, Space and Backspace while those have no action. */
+static void clear_press(void)
+{
+    if (!s_clear_armed) {
+        s_clear_armed = 1;
+        snprintf(s_status, sizeof s_status, "%s", T("Press Clear All again to take every key off every action."));
+        return;
+    }
+    s_clear_armed = 0;
+    kb_clear_all(&s_map);
+    save_binds();
+    snprintf(s_status, sizeof s_status, "%s", T("Every key is cleared. The arrows, Enter, Space and Backspace still work the menus."));
+    fprintf(stderr, "[F1] every key cleared\n");
+}
+
+/* the controller page's Reset to Default */
+static void pad_reset_press(void)
+{
+    static const int d[H2P_COUNT] = H2P_DEFAULTS;
+    if (!s_reset_armed) { s_reset_armed = 1; return; }
+    s_reset_armed = 0;
+    memcpy(s_edit.pad, d, sizeof s_edit.pad);
+    halo2_settings_apply(&s_edit, 1);
+    fprintf(stderr, "[F1] controller buttons reset to the defaults\n");
+}
 
 static void reset_press(void)
 {
@@ -1573,6 +1605,10 @@ static void activate(int item)
             reset_press();
             return;
         }
+        if (item == row_clear()) {
+            clear_press();
+            return;
+        }
         if (item >= 0 && item < kb_action_count) {
             s_status[0] = 0;
             memset(s_mouse_prev, 1, sizeof s_mouse_prev);   /* only a new press counts */
@@ -1592,7 +1628,9 @@ static void activate(int item)
         if (tj_state() == TJ_RUNNING) tj_stop();
         else { halo2_install_root(root, sizeof root); tj_start(root); }
         fprintf(stderr, "[TEXTURES] download %s from the F1 menu\n", tj_state() == TJ_RUNNING ? "started" : "stopping");
-    } else if (item == row_update())
+    } else if (item == row_padreset())
+        pad_reset_press();
+    else if (item == row_update())
         start_update();
     else if (item == row_close())
         close_overlay();
@@ -1608,14 +1646,14 @@ static void draw_settings(HDC hdc, int w, int h)
 {
     UiFonts f;
     RECT all, band, strip, box, foot;
-    float sc = (float)w / 960.0f;
+    float sc = (float)w / 1040.0f;    /* eight tabs (960 for seven) */
     int bw, bh, x, y, i;
     const char *hint;
 
     if ((float)h / 868.0f < sc)
         sc = (float)h / 868.0f;
     ui_fonts_make(&f, sc);
-    bw = ui_px(&f, 960);
+    bw = ui_px(&f, 1040);
     bh = ui_px(&f, 868);
     x = (w - bw) / 2;
     y = (h - bh) / 2;
@@ -1647,6 +1685,8 @@ static void draw_settings(HDC hdc, int w, int h)
         c.listening = s_listen;
         c.hover_row = c.hover_col = -1;
         if (s_sel != row_reset() && s_reset_armed) { s_reset_armed = 0; s_status[0] = 0; }
+        if (s_sel != row_clear() && s_clear_armed) { s_clear_armed = 0; s_status[0] = 0; }
+        c.button2 = s_clear_armed ? "Press again to clear" : "Clear All";
         c.button = s_reset_armed ? "Press again to reset" : "Reset to Default";
         for (i = 0; i < UI_MOUSE_ROWS; i++) {
             mouse_text(i, vals[i], sizeof vals[i]);
@@ -1663,7 +1703,8 @@ static void draw_settings(HDC hdc, int w, int h)
     } else {
         RECT art, help;
         int rx0 = x + ui_px(&f, 48), rx1 = x + ui_px(&f, 584), ry = y + ui_px(&f, 160), sel_id = -1;
-        int pitch = s_nids > 8 ? ui_px(&f, 424) / s_nids : ui_px(&f, 50);     /* a long tab stays above the help box */
+        int nrow = s_nids + (s_page == PAGE_PAD);       /* + its reset button */
+        int pitch = nrow > 8 ? ui_px(&f, 424) / nrow : ui_px(&f, 50);     /* a long tab stays above the help box */
         const char *why = NULL;
         for (i = 0; i < s_nids; i++) {
             RECT row;
@@ -1676,7 +1717,13 @@ static void draw_settings(HDC hdc, int w, int h)
             if (off) flags |= UI_ROW_OFF;
             if (su_rows[id].next_start) flags |= UI_ROW_NEXT_START;
             ui_setting_row(hdc, &f, &row, su_rows[id].label, val, i == s_sel, 0, flags, &s_prev_r[i], &s_next_r[i]);
-            if (i == s_sel) { sel_id = id; why = off; }
+            if (i == s_sel) { sel_id = id; why = off ? off : su_pad_note(id, s_edit.pad); }
+        }
+        if (s_page == PAGE_PAD) {
+            if (s_sel != row_padreset()) s_reset_armed = 0;
+            SetRect(&s_padreset_r, rx0, ry + s_nids * pitch + ui_px(&f, 3), rx1, ry + nrow * pitch);
+            ui_button(hdc, &f, &s_padreset_r, s_reset_armed ? "Press again to reset" : "Reset to Default",
+                      s_sel == row_padreset(), 0);
         }
         SetRect(&help, rx0, y + bh - ui_px(&f, 84) - ui_px(&f, 190), rx1, y + bh - ui_px(&f, 84));
         if (s_page == PAGE_GRAPHICS && !hires_installed() && tj_state() != TJ_IDLE) {
@@ -2374,6 +2421,11 @@ static int on_mouse(UINT m, WPARAM w, LPARAM l)
     if (opt_page()) {
         if (update_available() && PtInRect(&s_upd_r, p))
             s_sel = row_update();                    /* pointing at UPDATE selects it */
+        if (s_page == PAGE_PAD && PtInRect(&s_padreset_r, p)) {
+            s_sel = row_padreset();
+            if (left) activate(s_sel);
+            return 1;
+        }
         for (i = 0; i < s_nids; i++) {
             if (!PtInRect(&s_row_r[i], p))
                 continue;

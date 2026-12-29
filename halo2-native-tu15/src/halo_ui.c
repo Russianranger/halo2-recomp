@@ -402,8 +402,8 @@ void ui_button(HDC dc, const UiFonts *f, const RECT *r, const char *text, int se
 {
     ui_chamfer(dc, r, ui_px(f, 8), selected || hover ? C_LIT : C_PANEL,
                selected ? C_LIT_EDGE : (hover ? C_CYAN : C_EDGE));
-    ui_text(dc, f->head, selected || hover ? C_WHITE : C_TEXT, r, text,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    ui_text(dc, text_w(dc, f->head, text) > r->right - r->left - ui_px(f, 12) ? f->fine : f->head,
+            selected || hover ? C_WHITE : C_TEXT, r, text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 void ui_section(HDC dc, const UiFonts *f, const RECT *row, const char *text)
@@ -498,7 +498,7 @@ int ui_controls(HDC dc, const UiFonts *f, const RECT *area, const UiControls *c,
     int split = 17, nh = 0, col, gap = ui_px(f, 28);
     int cw = (area->right - area->left - gap) / 2;
     int rows_l = split + 4 + UI_MOUSE_ROWS - UI_MOUSE_SECTION;
-    int rows_r = (kb_action_count - split) + UI_MOUSE_SECTION + 3 + (c->button ? 1 : 0);
+    int rows_r = (kb_action_count - split) + UI_MOUSE_SECTION + 3 + (c->button || c->button2 ? 1 : 0);
     int units = rows_l > rows_r ? rows_l : rows_r;
     int rh = (area->bottom - area->top) / units;
     if (rh > ui_px(f, 30)) rh = ui_px(f, 30);
@@ -540,11 +540,14 @@ int ui_controls(HDC dc, const UiFonts *f, const RECT *area, const UiControls *c,
             option_rows(dc, f, c, "Controller", UI_MOUSE_SECTION, UI_MOUSE_ROWS, x0, x1, y, rh, hits, max, &nh);
         else {
             y = option_rows(dc, f, c, "Mouse", 0, UI_MOUSE_SECTION, x0, x1, y, rh, hits, max, &nh);
-            if (c->button) {
+            for (i = 0; i < 2; i++) {
+                const char *name = i ? c->button2 : c->button;
                 RECT b;
-                int id = kb_action_count + UI_MOUSE_ROWS;
-                SetRect(&b, x0 + labw, y + ui_px(f, 2), x1, y + rh - ui_px(f, 3));
-                ui_button(dc, f, &b, c->button, c->sel_row == id, c->hover_row == id);
+                int id = kb_action_count + UI_MOUSE_ROWS + i, both = c->button && c->button2, mid = (x0 + x1) / 2;
+                if (!name) continue;
+                SetRect(&b, both ? (i ? mid + ui_px(f, 4) : x0) : x0 + labw, y + ui_px(f, 2),
+                        both && !i ? mid - ui_px(f, 4) : x1, y + rh - ui_px(f, 3));
+                ui_button(dc, f, &b, name, c->sel_row == id, c->hover_row == id);
                 if (hits && nh < max) { hits[nh].row = id; hits[nh].col = UI_HIT_BUTTON; hits[nh].r = b; nh++; }
             }
         }
@@ -604,6 +607,11 @@ static void icon_shape(HDC dc, int icon, int cx, int cy, int size)
         Ellipse(dc, IX(11.8f), IY(7.3f), IX(13.2f), IY(8.7f));
         break;
     }
+    case UI_ICON_KEYS:              /* a keyboard */
+        Rectangle(dc, IX(1), IY(4), IX(15), IY(12.5f));
+        LN(3.5f, 6.5f, 4, 6.5f); LN(6.5f, 6.5f, 7, 6.5f); LN(9.5f, 6.5f, 10, 6.5f); LN(12.3f, 6.5f, 12.8f, 6.5f);
+        LN(4.5f, 10, 11.5f, 10);
+        break;
     case UI_ICON_LIVE:              /* a globe: online */
         Ellipse(dc, IX(1), IY(1), IX(15), IY(15));
         Ellipse(dc, IX(5), IY(1), IX(11), IY(15));
