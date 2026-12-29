@@ -111,7 +111,7 @@ public class MainActivity extends SDLActivity {
     private GyroSource mGyro;
     boolean hasGyro() { return mGyro != null && mGyro.present(); }
     @Override protected void onResume() { super.onResume(); if (mGyro != null) mGyro.front(true); }
-    @Override protected void onPause() { if (mGyro != null) mGyro.front(false); super.onPause(); }
+    @Override protected void onPause() { if (mGyro != null) mGyro.front(false); reportText(); super.onPause(); }
 
     /* PREPARING SHADERS (the PC's and Linux's first-start panel): while the starter list's shaders are built the
      * game waits behind this (app_menu.c nativeShaderBuild holds it); PLAY NOW, or B / Back / Start on a pad, lets
@@ -381,6 +381,18 @@ public class MainActivity extends SDLActivity {
         i.putExtra("text", t);
         i.putExtra("install", nativeInstallDir());
         startActivityForResult(i, REQ_MAPS);
+    }
+
+    /* the Report a problem page's words (ReportActivity) in the menu's language; kept for when it opens without the game */
+    private String[] reportText() {
+        String[] t = new String[ReportActivity.TEXT.length];
+        for (int k = 0; k < t.length; k++) t[k] = tr(ReportActivity.TEXT[k]);
+        ReportActivity.saveText(this, t);
+        return t;
+    }
+
+    void openReport() {
+        startActivity(new android.content.Intent(this, ReportActivity.class).putExtra("text", reportText()));
     }
 
     void openVoices() {

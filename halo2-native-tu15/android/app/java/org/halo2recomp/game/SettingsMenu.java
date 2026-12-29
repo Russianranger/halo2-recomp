@@ -53,7 +53,7 @@ final class SettingsMenu extends Dialog {
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
         { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack" },
-        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "bot" },
+        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "report", "bot" },
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
         { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
@@ -302,6 +302,9 @@ final class SettingsMenu extends Dialog {
         addAction("add_maps", "Add maps",
                 "More multiplayer maps from your own files: the Map Pack disc, the Halo 2 for Windows Vista disc (Uplift and "
                 + "District), a maps ZIP, or a folder of maps. Your saves and settings stay as they are.");
+        addAction("report", "Report a problem",
+                "One file with the game's newest logs, crash details and settings, to share or to attach to a GitHub report. Nothing is "
+                + "sent until you send it.");
         addAction("texture_pack", "Hi-res texture pack",
                 TexturePackJob.scale() == 4
                 ? "Downloads the hi-res texture pack from GitHub: the PC's full 4x pack, which this device can show; about "
@@ -633,6 +636,7 @@ final class SettingsMenu extends Dialog {
             for (Row p : s) if (isPad(p)) set(p, PAD_DEFAULTS[i++]);
         } else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
         else if (r.key.equals("add_maps")) { dismiss(); mAct.openMaps(); }
+        else if (r.key.equals("report")) { dismiss(); mAct.openReport(); }
         else if (r.key.equals("xbox_live")) { dismiss(); mAct.openIdentity(); }
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {

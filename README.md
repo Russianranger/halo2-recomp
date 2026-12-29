@@ -197,6 +197,10 @@ Click **Report a problem** in `config.exe`. It opens:
 
 Describe what happened and drag the log onto the issue (GitHub needs a free account).
 
+On Android (after 1.2.8), choose **Report a problem** on the menu's Game page. If the game does not start,
+hold your finger on the app's icon instead. It saves one ZIP in Downloads with the newest logs, why the app
+closed, the settings and the device. Network addresses are hidden, and nothing is sent until you share it.
+
 The game writes one log per run, keeping the last three and stopping routine lines at
 20 MB. The log contains:
 
