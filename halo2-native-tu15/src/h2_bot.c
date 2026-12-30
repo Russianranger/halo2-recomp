@@ -149,6 +149,8 @@ enum { S_RANGE, S_CATCHUP, S_COVER, S_BACK, S_FOLLOW, S_FACE, S_TURNY, S_TURNP, 
 #define SET(i) (s_set[i].value)
 static int s_mp;              /* the game is multiplayer (game options +8 == 2): other players are the enemies */
 static int s_tight_ride;      /* driving a marked road: pass things closer by */
+static int s_near_n;          /* campaign: enemies within 32 */
+static uint32_t s_noway_unit; static DWORD s_noway_t;   /* campaign: a hidden one no floor leads to (a Ranger over the crates) */
 static int s_solo;            /* campaign, this bot alone in it and leading: the slayer fighting and the floor map work here too */
 static int s_st_wait;
 static int s_newv;            /* the campaign's ways into a Ghost, Warthog, Scorpion and Banshee. H2_BOT_ABV=1: in multiplayer only the red team, 2: only blue (a comparison) */
@@ -156,6 +158,7 @@ static int s_newm;            /* only what is simply true everywhere: real magaz
 static int s_newf;            /* the fight fixes found in the campaign (2026-12-26), in multiplayer too: melee distance, sword lunge, no lead with a beam or sniper
                                * rifle, one shot a pull, no rocket at its own feet, off a pick-up that doesn't come up. H2_BOT_AB=1: only the red team, 2: only blue (a comparison) */
 #define DMK (s_mp || s_solo)
+static DWORD s_think_t;       /* its last turn: none come in a cutscene */
 static V3 s_solo_me;          /* where it stands (the floor scan starts here too) */
 static uint32_t s_mine_obj;   /* its own unit, for find_enemies */
 #define AGGR (SET(S_AGGR) != 0)
@@ -642,10 +645,31 @@ static int gt_run(void (*fn)(void))
     InterlockedExchange(&s_gt_state, 0);
     return 1;
 }
+/* what is right in front of a rocket's muzzle. The bot's own thread only asks and reads: the ray itself is cast by the game tick
+ * (cast from the bot's thread it ran the game's collision code while the main thread drew: two crashes in Gravemind, 2026-12-29) */
+static V3 s_rk_from, s_rk_to, s_rk_at; static DWORD s_rk_ask_t, s_rk_ans_t; static int s_rk_ans; static float s_rk_d;
+static void rk_tick(DWORD now)      /* game thread */
+{
+    V3 a, b; int fresh, clear;
+    EnterCriticalSection(&s_los_cs); a = s_rk_from; b = s_rk_to; fresh = s_rk_ask_t && now - s_rk_ask_t < 200; LeaveCriticalSection(&s_los_cs);
+    if (!fresh) return;
+    clear = ray_test(NONE_IDX, NONE_IDX, a, b, 0x00840005u);
+    EnterCriticalSection(&s_los_cs); s_rk_ans = clear != 0; s_rk_d = s_ray_t * dist3d(a, b); s_rk_at = b; s_rk_ans_t = now; LeaveCriticalSection(&s_los_cs);
+}
+static int rk_front(V3 from, V3 to, DWORD now)      /* bot's thread: 1 clear, 0 blocked, -1 no answer for this aim yet */
+{
+    int r = -1;
+    EnterCriticalSection(&s_los_cs);
+    s_rk_from = from; s_rk_to = to; s_rk_ask_t = now;
+    if (s_rk_ans_t && now - s_rk_ans_t < 200 && dist3d(s_rk_at, to) < 1.0f) r = s_rk_ans;
+    LeaveCriticalSection(&s_los_cs);
+    return r;
+}
 #if BOT_PAD == 0
 void h2_bots_hidden_update(void);   /* below: bots in the background */
 #endif
 #if BOT_PAD == 0
+#include "h2_ckpt.inc"
 void (*g_h2_bot_remote_tick[4])(void);     /* set by h2_bot_remote.c .. h2_bot_remote4.c where they are built in */
 int (*g_h2_bot_remote_info[4])(int *delay_ms);
 void h2_bot_game_tick(void)
@@ -672,12 +696,14 @@ void h2_bot8_game_tick(void)
     int n, i;
     DWORD now;
 #if BOT_PAD == 0
+    ckp_tick();
     { extern void h2_bot2_game_tick(void), h2_bot3_game_tick(void), h2_bot4_game_tick(void);
       h2_bot2_game_tick(); h2_bot3_game_tick(); h2_bot4_game_tick();
       for (i = 0; i < 4; i++) if (g_h2_bot_remote_tick[i]) g_h2_bot_remote_tick[i](); }
     h2_bots_hidden_update();   /* bots in the background: player 1 alone on screen (h2_interp.c, patch 50) */
 #endif
     if (InterlockedCompareExchange(&s_gt_state, 2, 1) == 1) { s_gt_fn(); InterlockedExchange(&s_gt_state, 3); }
+    if (s_solo) rk_tick(GetTickCount());
     if (s_mode <= BOT_OFF || SET(S_LOS) == 0) return;
     now = GetTickCount();
     if (s_mp) nav_link_check();
@@ -772,6 +798,7 @@ static int s_fire_chances, s_fire_ticks;
 static uint32_t s_ign_unit[IGN_MAX];
 static DWORD s_ign_until[IGN_MAX];
 static int s_ign_n[IGN_MAX];
+static V3 s_ign_at[IGN_MAX], s_ign_me;      /* campaign: blocked from HERE: from 3 units on it counts again */
 static uint32_t s_hurt_unit = 0xFFFFFFFFu;
 static float s_hurt_hp;
 static DWORD s_hurt_ms, s_hurt_last;
@@ -782,7 +809,7 @@ static DWORD s_solo_swap;     /* solo: a poor or empty gun is in hand to be chan
 static int target_ignored(uint32_t unit, DWORD now)
 {
     int i;
-    for (i = 0; i < IGN_MAX; i++) if (s_ign_unit[i] == unit && now < s_ign_until[i]) return 1;
+    for (i = 0; i < IGN_MAX; i++) if (s_ign_unit[i] == unit && now < s_ign_until[i]) return !(s_solo && dist3d(s_ign_me, s_ign_at[i]) > 3.0f);
     return 0;
 }
 static DWORD s_boss_hold;   /* his shield is up: no shots at it */
@@ -797,7 +824,7 @@ static void target_no_effect(uint32_t unit, float d, DWORD now)
     }
     if (s_ign_unit[slot] != unit) { s_ign_unit[slot] = unit; s_ign_n[slot] = 0; }
     n = ++s_ign_n[slot];
-    s_ign_until[slot] = now + 15000u * (n < 4 ? n : 4);
+    s_ign_until[slot] = now + 15000u * (n < 4 ? n : 4); s_ign_at[slot] = s_ign_me;
     bot_log("[BOT] target %08X at %.1f: 4 s of firing did not hurt it (shots blocked from here): leaving it %d s\n",
             unit, d, 15 * (n < 4 ? n : 4));
 }
@@ -844,6 +871,27 @@ static int find_enemies(V3 me, int my_team, float range, Enemy *out, int max)
     if (n > max) n = max;
     memcpy(out, all, sizeof all[0] * n);
     return n;
+}
+
+/* Flood infection forms: the game keeps them as creatures (object type 12), not as units of an actor each, so the list above never
+ * had them: Captain stood still with "enemies 0" while eight of them ate his shields and then him (Oracle's lab, 2026-12-28; the 0.14
+ * steps of run 1's Flood levels too). Campaign only: the nearest one within `r`, a target of its own (not in the crowd counts) */
+static Enemy s_tiny_e; static int s_tiny_n;
+static int tiny_obj(uint32_t obj) { const char *n = obj ? tag_name(MEM32(obj)) : NULL; return n && strstr(n, "infection") != NULL; }
+static int tiny_find(V3 me, float r)
+{
+    uint32_t size, hw, data, i; float bd = r;
+    s_tiny_n = 0;
+    if (!pool(0x4ECBD0, &size, &hw, &data)) return 0;
+    for (i = 0; i < hw; i++) {
+        uint32_t e = data + i * size, o; V3 at; float d;
+        if (!MEM16(e) || MEM8(e + 3) != 12 || !(o = MEM32(e + 8)) || MEMF(o + 0xEC) <= 0.0f) continue;
+        at = v3_at(o + 0x30); d = dist3d(at, me);
+        if (d >= r || fabsf(at.z - me.z) > 2.0f || !tiny_obj(o)) continue;
+        s_tiny_n++;
+        if (d < bd) { bd = d; s_tiny_e.unit = ((uint32_t)MEM16(e) << 16) | i; s_tiny_e.obj = o; s_tiny_e.at = at; s_tiny_e.d = d; s_tiny_e.los = -1; s_tiny_e.slot = -1; }
+    }
+    return s_tiny_n;
 }
 
 /* grenade safety (2026-12-05, the user: on the Arbiter level it threw grenades in closed rooms and killed the player
@@ -1019,6 +1067,7 @@ static float foes_by(V3 p, DWORD now)
     for (i = 0; i < 12; i++) if (s_foe_seen[i].t && now - s_foe_seen[i].t < 12000 && dist2d(s_foe_seen[i].at, p) < 8.0f) n += 1.0f;
     return n;
 }
+static int s_find_level;       /* only on its own floor: low on ammo, not out of it */
 static uint32_t find_ground_weapon(V3 me, uint32_t tag, float range, const V3 *near_to, float tether, DWORD now, float *out_d)
 {
     uint32_t size, hw, data, i, best = NONE_IDX;
@@ -1039,7 +1088,7 @@ static uint32_t find_ground_weapon(V3 me, uint32_t tag, float range, const V3 *n
         idx = ((uint32_t)MEM16(e) << 16) | i;
         if (pick_banned(idx, now)) continue;
         at = v3_at(obj + 0x64);
-        if (fabsf(at.z - me.z) > (s_solo && ng_on() ? 5.0f : 1.5f)) continue;
+        if (fabsf(at.z - me.z) > (s_solo && ng_on() && !s_find_level ? 5.0f : 1.5f)) continue;
         if (near_to && dist2d(at, *near_to) > tether) continue;
         if (s_solo && s_pick_bad_t && now - s_pick_bad_t < 60000 && dist3d(at, s_pick_bad_at) < 0.6f) continue;
         d = dist2d(at, me);
@@ -1221,6 +1270,7 @@ static int foot_zone(V3 p)
     if (s_solo && strstr(s_mem_map, "06b_floodzone") && p.x > 18.0f && p.x < 57.0f && p.y > -66.0f && p.y < -4.0f && p.z > -194.5f) return 1;      /* inside the dam: no way out on wheels */
     return s_solo && strstr(s_mem_map, "05a_deltaapproach") && p.x > -226.0f && p.x < -180.0f && p.y > -287.0f && p.y < -228.0f;
 }
+static int drive_on(void);
 static uint32_t find_empty_vehicle(V3 me, float range, DWORD now, float *out_d)
 {
     int fz = foot_zone(me);
@@ -1238,6 +1288,7 @@ static uint32_t find_empty_vehicle(V3 me, float range, DWORD now, float *out_d)
         if (MEMF(obj + 0xEC) <= 0.0f && MEMF(obj + 0xF0) <= 0.0f && MEMF(obj + 0xEC) != 0.0f) continue;   /* wrecked */
         if (is_turret(obj)) continue;                     /* turrets: only while there is a fight (find_turret) */
         if (fz && !strstr(tag_name(MEM32(obj)), "scorpion")) continue;
+        if (drive_on()) { const char *tn = tag_name(MEM32(obj)); if (!tn || !(strstr(tn, "ghost") || strstr(tn, "warthog") || strstr(tn, "scorpion") || strstr(tn, "wraith"))) continue; }      /* a Shadow goes nowhere */
         if (MEM32(obj + 0x14) != NONE_IDX) continue;      /* a gun fixed on a vehicle (a Warthog's chaingun): part of that one */
         if (vehicle_taken(idx)) continue;                 /* the other player has it: the next best */
         if (d - vval_bonus(MEM32(obj)) >= best_s) continue;
@@ -1332,8 +1383,10 @@ static void vehicle_why(V3 me, float range, DWORD now)
 /* a level built round vehicles (Metropolis: tanks on the bridge, Ghosts): the bot prefers a vehicle to walking */
 static char s_mem_map[64];
 static int flood_drive(void) { return strstr(s_mem_map, "06b_floodzone") != NULL; }      /* Quarantine Zone: a long drive past a Flood that never ends */
+static int s_ng_tank;
+static int drive_on(void) { return s_solo && ((MEM16(0x474C24) >= 1 && strstr(s_mem_map, "03a_oldmombasa")) || (MEM16(0x474C24) == 0 && !s_ng_tank && strstr(s_mem_map, "03b_newmombasa") /* its bridge and tunnel; a tank fights its way (no death that way) */)); }      /* Outskirts' beach and last tunnel: by its script nobody there has to die, driving to the end is enough */
 static int cliffs_out(void) { return s_solo && MEM16(0x474C24) == 0 && strstr(s_mem_map, "08a_deltacliffs") != NULL; }      /* Uprising's canyons: made for Ghosts */
-static int vehicle_level(void) { return strstr(s_mem_map, "03b_newmombasa") != NULL || flood_drive() || cliffs_out(); }
+static int vehicle_level(void) { return strstr(s_mem_map, "03b_newmombasa") != NULL || flood_drive() || cliffs_out() || drive_on(); }
 
 /* ---- the user's strategy guide (2026-12-08, "Halo 2 Multiplayer Map Strategy Guide"; the user: "use this guide to
  * help the bots in multiplayer but still them grow and learn on their own"). What the guide says is where each bot
@@ -1481,6 +1534,7 @@ static int enemy_kind(uint32_t obj)
     const char *n, *w;
     if (!obj) return EK_OTHER;
     n = tag_name(MEM32(obj));
+    if (s_solo && strstr(n, "infection")) return EK_OTHER;      /* a creature: no weapon, no seat to look at */
     wo = current_weapon(obj, &wi);
     w = wo ? tag_name(MEM32(wo)) : "";
     /* driving an enemy vehicle (Metropolis walkthrough: the Wraith first, every Ghost fully destroyed, then Banshees) */
@@ -1503,6 +1557,8 @@ static int enemy_kind(uint32_t obj)
     if (strstr(n, "characters\\grunt")) return EK_GRUNT;
     if (strstr(n, "characters\\jackal")) return EK_JACKAL;
     if (strstr(n, "characters\\elite")) return EK_ELITE;
+    if (s_solo && strstr(n, "characters\\heretic_grunt")) return EK_GRUNT;
+    if (s_solo && strstr(n, "characters\\heretic\\")) return EK_ELITE;      /* The Arbiter, Oracle: they counted as nothing special (2026-12-28) */
     if (strstr(n, "characters\\bugger")) return EK_DRONE;
     if (strstr(n, "characters\\brute")) return EK_BRUTE;
     if (strstr(n, "flood")) return EK_FLOOD;
@@ -2055,18 +2111,20 @@ static void vseat_set(uint32_t tag, int seat, int role)
  * the seat's in the maps. 0: not one of them */
 static int gun_seat(uint32_t vobj, V3 *at, V3 *back, float *c_way, float *c_look)
 {
-    static const struct { const char *name; int node; V3 at, back; float way, look; } G[2] = {
+    static const struct { const char *name; int node; V3 at, back; float way, look; } G[4] = {
         { "h_turret_ap", 1, { 0.02f, 0.0f, 0.21f }, { -1.0f, 0.0f, 0.0f }, 0.0f, 0.5f },
-        { "c_turret_ap", 3, { 0.11f, 0.0f, 0.0f }, { -0.97f, 0.0f, -0.26f }, 0.0f, 0.5f } };
+        { "c_turret_ap", 3, { 0.11f, 0.0f, 0.0f }, { -0.97f, 0.0f, -0.26f }, 0.0f, 0.5f },
+        { "plasma_cannon", 1, { 0.10f, 0.0f, 0.25f }, { -0.87f, 0.0f, 0.5f }, 0.5f, 0.26f },
+        { "h_turret_mp", 1, { 0.10f, 0.0f, 0.23f }, { -0.87f, 0.0f, 0.5f }, 0.5f, 0.26f } };      /* the campaign's */
     const char *nm, *e;
     uint32_t block, off, m;
     float s;
     V3 f, l, u, o;
     int i;
-    if (!s_mp || !vobj || !(nm = tag_name(MEM32(vobj)))) return 0;
+    if ((!s_mp && !s_solo) || !vobj || !(nm = tag_name(MEM32(vobj)))) return 0;
     e = strrchr(nm, '\\'); e = e ? e + 1 : nm;
-    for (i = 0; i < 2 && strcmp(e, G[i].name); i++) {}
-    if (i == 2) return 0;
+    for (i = 0; i < (s_solo ? 4 : 2) && strcmp(e, G[i].name); i++) {}
+    if (i == (s_solo ? 4 : 2)) return 0;
     block = MEM32(vobj + 0x114); off = block >> 16;      /* the node matrices: size, offset; 52 bytes each, the position last */
     if ((block & 0xFFFFu) < (uint32_t)(G[i].node + 1) * 52u || off < 0x100u || off > 0x4000u) return 0;
     m = vobj + off + (uint32_t)G[i].node * 52u; s = MEMF(m); f = v3_at(m + 4); l = v3_at(m + 16); u = v3_at(m + 28); o = v3_at(m + 40);
@@ -2387,15 +2445,18 @@ static int sword_has(uint32_t unit)      /* in the hand or on the back */
     return 0;
 }
 static int holds_sword(uint32_t obj) { uint32_t wi, wo = current_weapon(obj, &wi); return wo && strstr(tag_name(MEM32(wo)), "energy_blade") != NULL; }
+/* Flood with a gun that kills at once up close (Sacred Icon's ledge, 2026-12-29: full shields to dead in a second, three times) */
+static int holds_deadly(uint32_t obj) { uint32_t wi, wo = current_weapon(obj, &wi); const char *n = wo ? tag_name(MEM32(wo)) : NULL; return n && (strstr(n, "shotgun") || strstr(n, "rocket_launcher") || strstr(n, "flak_cannon")); }
 /* the melee decision: 1 = press B now */
 /* every weapon it carries is empty (one that takes no rounds counts as loaded) */
-static DWORD s_empty_look; static int s_all_empty;
+static DWORD s_empty_look; static int s_all_empty; static DWORD s_dry_run;      /* running on with nothing to shoot */
 static int all_empty(uint32_t mine)
 {
     int k, any = 0;
     for (k = 0; k < 4; k++) {
         uint32_t o = MEM32(mine + 0x218 + k * 4), p;
         if (o == NONE_IDX || !(p = object_ptr(o))) continue;
+        if (s_solo && energy_named(MEM32(p)) && weapon_rounds(p) <= 0) { any = 1; continue; }      /* its battery is used up */
         if (weapon_rounds(p) > 0 || (!mag_of(MEM32(p)) && !blade_flat(p)) || energy_named(MEM32(p))) return 0;
         any = 1;
     }
@@ -2435,10 +2496,11 @@ static int fight_melee(uint32_t mine, const Enemy *t, int *nofire, DWORD now)
         }
     }
     if (s_solo && flood_bomb(t->obj)) return 0;
+    if (s_solo) { float up = t->at.z - MEMF(mine + 0x38); if (up > 1.2f || up < -0.6f) return 0; }      /* one floating over or under him (Cairo's docks: 0 of 5 blows): shots */
     if (s_newf && s_melee_press && now - s_melee_press < 950) return 0;    /* still swinging: a press now does nothing and counted as a miss */
     w = current_weapon(mine, &widx);
     et = MEM32(t->obj);
-    if (s_newm && w && (int16_t)MEM16(w + 0x22C) > 0 && strstr(tag_name(MEM32(w)), "shotgun")) return 0;      /* a loaded shotgun does it better (Flood, 2026-12-26: 1 of 19 swings hit) */
+    if (s_newm && w && (int16_t)MEM16(w + 0x22C) > 0 && strstr(tag_name(MEM32(w)), "shotgun") && !(s_solo && enemy_kind(t->obj) == EK_ELITE && MEMF(t->obj + 0xF0) <= 0.02f && t->d < 1.2f)) return 0;      /* (an Elite whose shields just broke: the punch ends it) a loaded shotgun does it better (Flood, 2026-12-26: 1 of 19 swings hit) */
     if (s_solo && w && (int16_t)MEM16(w + 0x22C) > 0 && strstr(tag_name(MEM32(w)), "smg") && enemy_kind(t->obj) == EK_FLOOD && MEMF(t->obj + 0xF0) + MEMF(t->obj + 0xEC) > 0.2f) return 0;      /* a loaded SMG takes far more in that time than a punch */
     if (s_solo && w && (int16_t)MEM16(w + 0x22C) > 0 && enemy_kind(t->obj) == EK_BRUTE && MEMF(t->obj + 0xF0) + MEMF(t->obj + 0xEC) > 0.25f) return 0;      /* a punching match with a Brute is lost (Gravemind, 2026-12-26: 1 of 14 swings told, with 69 needles left) */
     {
@@ -2889,6 +2951,7 @@ static int mem_danger(V3 me)
 
 /* steer the walk direction round remembered trouble just ahead: fall spots (unless the leader went down there) and
  * stuck spots seen twice */
+static int ng_near(V3 at, float r, float dz); static int ng_on(void);
 static DWORD s_brd_t;      /* multiplayer: beside a vehicle it is getting into */
 static void mem_steer(V3 *move, V3 me, V3 lead, int have_lead, DWORD now)
 {
@@ -2914,6 +2977,15 @@ static void mem_steer(V3 *move, V3 me, V3 lead, int have_lead, DWORD now)
         lat = vx * dy - vy * dx;                         /* + : the spot is to the right */
         if (along > 0.2f && along < 2.5f && fabsf(lat) < 1.2f) {
             float push = (1.2f - fabsf(lat)) * 1.5f, side = lat >= 0.0f ? -1.0f : 1.0f;   /* go to the other side */
+            if (s_solo && sp->kind == SPOT_FALL && ng_on()) {      /* the floor map knows the edges: a push aside only onto floor. Oracle's cable room (2026-12-28): pushed
+                 * off the other side of the walkway, which made one more spot to be pushed off by: 5 falls in 2 minutes */
+                float nx = dx + dy * side * push, ny = dy - dx * side * push, nl = sqrtf(nx * nx + ny * ny); int q, ahead = 1, aside = nl > 0.01f;
+                for (q = 1; q <= 3; q++) {
+                    if (ng_near(v3(me.x + dx * 0.5f * q, me.y + dy * 0.5f * q, me.z), 0.4f, 0.9f) < 0) ahead = 0;
+                    if (aside && ng_near(v3(me.x + nx / nl * 0.5f * q, me.y + ny / nl * 0.5f * q, me.z), 0.4f, 0.9f) < 0) aside = 0;
+                }
+                if (ahead || !aside) continue;
+            }
             /* the right of (dx, dy) is (dy, -dx) */
             move->x = dx + dy * side * push;
             move->y = dy - dx * side * push;
@@ -4002,18 +4074,20 @@ static void lesson_file(int save)
     for (i = 0; i < 8; i++) if (s_lesson[i].n) fprintf(f, "%s %.1f %.1f %.1f %d\n", s_mem_map, s_lesson[i].at.x, s_lesson[i].at.y, s_lesson[i].at.z, s_lesson[i].n);
     fclose(f);
 }
+static DWORD s_bunk_t;      /* h2_story.inc: in the bunker, on the way to its panel */
 static int solo_lessons(V3 me)
 {
     int i, n = 0;
     if (s_mem_map[0] && strcmp(s_lesson_map, s_mem_map)) { memset(s_lesson, 0, sizeof s_lesson); snprintf(s_lesson_map, sizeof s_lesson_map, "%s", s_mem_map); lesson_file(0); }
-    for (i = 0; i < 8; i++) if (s_lesson[i].n && dist3d(s_lesson[i].at, me) < 30.0f && s_lesson[i].n > n) n = s_lesson[i].n;
+    for (i = 0; i < 8; i++) if (s_lesson[i].n && dist3d(s_lesson[i].at, me) < 30.0f && fabsf(s_lesson[i].at.z - me.z) < 7.0f && s_lesson[i].n > n) n = s_lesson[i].n;
     return n;
 }
-static DWORD s_life_t, s_life_ms; static int s_dash;
+static DWORD s_life_t, s_life_ms; static int s_dash; static int s_ckp_rounds; static DWORD s_lip_until, s_hole_t /* down through a hole on purpose */; static int s_lip_n; static DWORD s_ck_seen_t;      /* when the game last made a checkpoint (h2_ckpt.inc) */
 static DWORD s_tunnel_t;      /* got out of a vehicle because the way is too narrow */
 static int s_push_end;        /* the last 35 of a run: nothing but running and shooting */
 static DWORD s_aboard_t;      /* on the Scarab */
-static DWORD s_kit_t;         /* on its way to the weapon this stage needs (h2_story.inc, story_siege) */
+static DWORD s_deck_t;       /* on the platform over the Scarab's deck: rockets at the crew, no fixed gun */
+static V3 s_kit_at; static DWORD s_kit_t;         /* on its way to the weapon this stage needs (h2_story.inc, story_siege) */
 static DWORD s_push_t; static V3 s_push_at;     /* running for the next save place (h2_story.inc) */
 static void solo_lesson(V3 at, DWORD now)
 {
@@ -4023,7 +4097,7 @@ static void solo_lesson(V3 at, DWORD now)
     memset(s_vfail, 0, sizeof s_vfail); memset(s_pick_ban_t, 0, sizeof s_pick_ban_t); memset(s_pick_ban, 0xFF, sizeof s_pick_ban);      /* everything is back where it was: so are the vehicles it gave up on */
     solo_lessons(at);
     for (i = 0; i < 8; i++) {
-        if (s_lesson[i].n && dist3d(s_lesson[i].at, at) < 25.0f) { o = i; break; }
+        if (s_lesson[i].n && dist3d(s_lesson[i].at, at) < 25.0f && fabsf(s_lesson[i].at.z - at.z) < 7.0f) { o = i; break; }
         if (!s_lesson[i].n || s_lesson[i].t < s_lesson[o].t) o = i;
     }
     if (i == 8) s_lesson[o].n = 0;
@@ -4069,6 +4143,26 @@ static int kind_has(uint32_t mine, const char *kind)      /* one of these on it,
     for (k = 0; k < 4; k++) { uint32_t o = MEM32(mine + 0x218 + k * 4), p; if (o != NONE_IDX && (p = object_ptr(o)) && strstr(tag_name(MEM32(p)), kind) && weapon_rounds(p) + (int16_t)MEM16(p + 0x22C) > 0) return 1; }
     return 0;
 }
+static int hangar_done(V3 me, DWORD now);
+static DWORD s_rods_t;      /* a rod gun with rods in it on him */
+static DWORD s_rod_want; static V3 s_rod_at;      /* one lies near and he goes for it */
+static int rod_dash(DWORD now) { return s_rod_want && s_life_t && !(s_life_t > s_rod_want) && now - s_life_t < 9000 && now - s_rods_t > 300; }
+static int bridge_rods(V3 me) { return !(s_maus_in && GetTickCount() - s_maus_in < 600000) && strstr(s_mem_map, "07a_highcharity") && me.x > 378.0f && me.x < 402.0f && fabsf(me.y + 172.0f) < 5.0f; }      /* the Mausoleum's bridge: seven of them stand within 3 of each other at its end, and one lies before them */
+/* a gun is about to be changed for a better one: the empty one goes, not the loaded one in hand */
+static DWORD s_loot_t; static V3 s_loot_at;      /* the Mausoleum, empty hands: this gun lies there with rounds in it */
+static DWORD s_arm_t; static int s_fin;      /* the hall is won: three Elites come through its door, and it is over when he is through it */
+#define LOOTING ((s_all_dry || now - s_arm_t < 7600) && s_pick_idx != NONE_IDX && now - s_loot_t < 7600)
+static int hall_gun(uint32_t o) { const char *n = tag_name(MEM32(o)); return (strstr(n, "flak_cannon") || strstr(n, "needler")) && weapon_rounds(o) > 0; }
+static int empty_out(uint32_t mine, DWORD now)      /* 1: wait with the pickup, the good one is still in hand */
+{
+    uint32_t wi, w = current_weapon(mine, &wi), o; int k;
+    if (!w || weapon_rounds(w) <= 0) return 0;
+    for (k = 0; k < 4; k++) if ((o = MEM32(mine + 0x218 + k * 4)) != NONE_IDX && o != wi && (o = object_ptr(o)) && (weapon_rounds(o) <= 0 || (hall_gun(w) && !hall_gun(o)))) {
+        if (now - s_switch_t > 1200) { s_switch_t = now; bot_log("[BOT] weapons: the lesser one out, to change that\n"); }
+        s_solo_swap = now + 4000; return 1;
+    }
+    return 0;
+}
 static uint32_t flood_grab(uint32_t mine, V3 me, const Enemy *en, int n_en, DWORD now)
 {
     uint32_t size, hw, data, i, best = NONE_IDX;
@@ -4076,6 +4170,56 @@ static uint32_t flood_grab(uint32_t mine, V3 me, const Enemy *en, int n_en, DWOR
     int k, has_shot = 0;
     int maus = s_maus_in && now - s_maus_in < 1500 && s_maus_left <= 4, rod = s_maus_t0 && now - s_maus_t0 > 50000 && now - s_maus_in < 120000 && !(kind_has(mine, "flak_cannon") && kind_has(mine, "needler")) && strstr(s_mem_map, "07a_");
     const char *rk = kind_has(mine, "flak_cannon") ? "needler" : "flak_cannon";
+    { uint32_t o; for (k = 0; k < 4; k++) if ((o = MEM32(mine + 0x218 + k * 4)) != NONE_IDX && (o = object_ptr(o)) && strstr(tag_name(MEM32(o)), "flak_cannon") && weapon_rounds(o) + (int16_t)MEM16(o + 0x22C) > 0) s_rods_t = now; }
+    if (now - s_rods_t > 300 && s_weapon_type >= 0 && (bridge_rods(me) || (now - s_life_t < 45000 && hangar_done(me, now))) && pool(0x4ECBD0, &size, &hw, &data)) {      /* The Arbiter's hangar: three rod guns lie there, and fourteen of them stand close together */
+        float rd = 9.0f;
+        for (i = 0; i < hw; i++) {
+            uint32_t e = data + i * size, obj, idx; V3 at; float d;
+            if (!MEM16(e) || MEM8(e + 3) != (uint32_t)s_weapon_type || !(obj = MEM32(e + 8)) || MEM32(obj + 0x14) != NONE_IDX || !strstr(tag_name(MEM32(obj)), "flak_cannon") || weapon_rounds(obj) + (int16_t)MEM16(obj + 0x22C) < 2) continue;
+            at = v3_at(obj + 0x64); idx = ((uint32_t)MEM16(e) << 16) | i; d = dist3d(at, me);
+            if (d >= rd || pick_banned(idx, now) || (ng_on() && ng_near(at, 1.0f, 1.4f) < 0)) continue;
+            rd = d; best = idx; s_rod_at = at;
+        }
+        if (best != NONE_IDX) {
+            if (now - s_rod_want > 3000) bot_log("[BOT] fight: a fuel rod gun %.0f away first\n", rd);
+            s_rod_want = now; if (rd < 5.0f && n_en == 0) empty_out(mine, now);
+            if (s_cur_wk >= 0 && s_oth_wk >= 0 && !strcmp(s_wk[s_cur_wk].key, "beam_rifle") && now - s_switch_t > 1500) { s_switch_t = now; s_solo_swap = now + 4000; }      /* the other one goes for it */
+            return best;
+        }
+    }
+    if (s_solo && s_all_dry && s_weapon_type >= 0 && s_maus_in && now - s_maus_in < 1500 && pool(0x4ECBD0, &size, &hw, &data)) {      /* two minutes with empty hands on the gallery, five loaded guns on the floor (2026-12-29) */
+        float bs = 60.0f; static uint32_t was;
+        for (i = 0; i < hw; i++) {
+            uint32_t e = data + i * size, obj, idx; V3 at; float sc; const char *n; int q, rn;
+            if (!MEM16(e) || MEM8(e + 3) != (uint32_t)s_weapon_type || !(obj = MEM32(e + 8)) || MEM32(obj + 0x14) != NONE_IDX) continue;
+            n = tag_name(MEM32(obj)); rn = weapon_rounds(obj) + (int16_t)MEM16(obj + 0x22C);
+            if (!(rn >= 4 || (strstr(n, "plasma_rifle") && MEMF(obj + 0x184) < 0.7f))) continue;
+            at = v3_at(obj + 0x64); idx = ((uint32_t)MEM16(e) << 16) | i;
+            if (at.x < 398.0f || at.x > 442.0f || fabsf(at.y + 172.0f) > 17.0f || at.z < -11.0f || at.z > -4.0f || pick_banned(idx, now) || (ng_on() && ng_near(at, 1.2f, 1.5f) < 0)) continue;
+            sc = dist3d(at, me) - (strstr(n, "flak_cannon") ? 8.0f : 0.0f) - (idx == was ? 4.0f : 0.0f);
+            for (q = 0; q < n_en; q++) if (dist3d(en[q].at, at) < 4.5f) sc += 10.0f;
+            if (sc < bs) { bs = sc; best = idx; s_loot_at = at; }
+        }
+        if (best != NONE_IDX) { if (now - s_loot_t > 3000 || best != was) bot_log("[BOT] fight: empty hands: to the %s at %.1f %.1f %.1f\n", tag_name(MEM32(object_ptr(best))), s_loot_at.x, s_loot_at.y, s_loot_at.z); was = best; s_loot_t = now; return best; }
+    }
+    if (s_solo && s_weapon_type >= 0 && s_maus_in && now - s_maus_in < 1500) {      /* the hall's last wave: a full carbine for the empty gun, no sword (five lives of sword and rod gun in turns, 2026-12-29) */
+        static DWORD life; int c = 0; float bs = 18.0f;
+        if (life != s_life_t) { life = s_life_t; s_fin = 0; }
+        if (s_maus_left == 0 && now - s_life_t > 1200) { if (!s_fin) bot_log("[BOT] entrance: the hall is won: the last wave\n"); s_fin = 1; }
+        for (k = 0; k < 4; k++) { uint32_t o; if ((o = MEM32(mine + 0x218 + k * 4)) != NONE_IDX && (o = object_ptr(o)) && strstr(tag_name(MEM32(o)), "carbine")) c += weapon_rounds(o) + (int16_t)MEM16(o + 0x22C); }
+        if (s_fin && c < 25 && pool(0x4ECBD0, &size, &hw, &data)) {
+            for (i = 0; i < hw; i++) {
+                uint32_t e = data + i * size, obj; V3 at; float sc; int q;
+                if (!MEM16(e) || MEM8(e + 3) != (uint32_t)s_weapon_type || !(obj = MEM32(e + 8)) || MEM32(obj + 0x14) != NONE_IDX || !strstr(tag_name(MEM32(obj)), "carbine") || weapon_rounds(obj) + (int16_t)MEM16(obj + 0x22C) < 18) continue;
+                at = v3_at(obj + 0x64); if (at.x < 404.0f || at.x > 432.0f || fabsf(at.y + 172.0f) > 16.0f || pick_banned(((uint32_t)MEM16(e) << 16) | i, now)) continue;
+                sc = dist3d(at, me); for (q = 0; q < n_en; q++) if (dist3d(en[q].at, at) < 5.0f) sc += 9.0f;
+                if (sc < bs) { bs = sc; best = ((uint32_t)MEM16(e) << 16) | i; s_loot_at = at; }
+            }
+            if (best != NONE_IDX) { if (now - s_arm_t > 3000) bot_log("[BOT] fight: a carbine %.1f away for the last ones\n", bs); s_arm_t = s_loot_t = now; if (dist2d(s_loot_at, me) < 4.0f) empty_out(mine, now); return best; }
+        }
+        if (s_fin) return NONE_IDX;
+    }
+    if (maus && (!n_en || (s_loot_t && now - s_loot_t < 20000))) return NONE_IDX;      /* the gun he just took goes for no sword, or he changes them for ever */
     if (maus) bd = 9.0f;
     if (rod && s_weapon_type >= 0) for (k = 0; k < 2; k++, rk = "needler") {
         if (k && (!strcmp(rk, "flak_cannon") || kind_has(mine, "needler"))) break;
@@ -4083,8 +4227,8 @@ static uint32_t flood_grab(uint32_t mine, V3 me, const Enemy *en, int n_en, DWOR
         for (i = 0; i < hw; i++) {
             uint32_t e = data + i * size, obj, idx; V3 at;
             if (!MEM16(e) || MEM8(e + 3) != (uint32_t)s_weapon_type || !(obj = MEM32(e + 8)) || MEM32(obj + 0x14) != NONE_IDX || !strstr(tag_name(MEM32(obj)), rk) || weapon_rounds(obj) + (int16_t)MEM16(obj + 0x22C) < (rk[0] == 'n' ? 40 : 3)) continue;
-            at = v3_at(obj + 0x64); idx = ((uint32_t)MEM16(e) << 16) | i;
-            if (at.x < 366.0f || at.x > (s_maus_left <= 2 ? 424.0f : 416.0f) || pick_banned(idx, now) || (ng_on() && ng_near(at, 1.0f, 1.2f) < 0)) continue;
+            at = v3_at(obj + 0x64); s_rod_want = now; s_rod_at = at; if (dist2d(at, me) < 5.0f && n_en == 0 && empty_out(mine, now)) return NONE_IDX; idx = ((uint32_t)MEM16(e) << 16) | i;
+            if (dist2d(at, me) > 20.0f || at.x < 366.0f || at.x > (s_maus_left <= 2 ? 424.0f : 416.0f) || pick_banned(idx, now) || (ng_on() && ng_near(at, 1.0f, 1.2f) < 0)) continue;
             return idx;
         } }
     }
@@ -4114,19 +4258,23 @@ static uint32_t flood_grab(uint32_t mine, V3 me, const Enemy *en, int n_en, DWOR
 /* Regret's sunken chamber: two Hunters come in once it is past the middle. First a rifle from the snipers, then on: no running for
  * the exit before two and a half minutes are up */
 static int s_arm_first; static DWORD s_camo_run;      /* the Arbiter's camouflage put on right after coming back, to get past them */
+static int hangar_lane(DWORD now);
+
+static DWORD s_hh_t;      /* holding the corridor in The Arbiter's hangar */
 static void solo_stand(V3 me, const Enemy *en, int n_en, DWORD now)
 {
     static DWORD t0; static int was_n;
     int i, near_n = 0, n = solo_lessons(me);
     for (i = 0; i < n_en; i++) if (en[i].d < 32.0f && !on_dropship(en[i].obj)) near_n++;
     if (near_n < was_n || !near_n) t0 = now;
-    was_n = near_n;
+    was_n = s_near_n = near_n;
     s_stand = 0; s_lesson_n = n;
     static DWORD hunter_t;
     if (kind_near(en, n_en, EK_HUNTER, 40.0f)) hunter_t = now;
     s_arm_first = strstr(s_mem_map, "05b_deltatowers") && g_h2_ng_bsp == 1 && me.x < 0.0f && me.x > -46.0f && now - s_life_t < 150000 && (me.x > -24.0f || (hunter_t && now - hunter_t < 30000));
     if (s_arm_first && !s_push_t) { s_dash = 0; return; }
-    if (s_push_t || now - s_kit_t < 500) { s_dash = 1; return; }
+    if (now - s_hh_t < 1500) { s_dash = 0; s_stand = 0; return; }
+    if (s_push_t || now - s_kit_t < 500 || now - s_bunk_t < 5000) { s_dash = 1; return; }
     if (s_camo_run && now - s_camo_run < 5500) { s_dash = 1; return; }      /* unseen: as far as it lasts */
     {   /* keeping off didn't do it twice here: run through; that didn't either: keep off again, and so on */
         int d = n && ((n - 1) / 2) % 2 == 1 && !(s_cur_wk >= 0 && s_wk[s_cur_wk].power >= 0.35f && s_wk[s_cur_wk].band > 0);      /* with a heavy gun: from afar */
@@ -4153,10 +4301,11 @@ static void solo_stand(V3 me, const Enemy *en, int n_en, DWORD now)
 static float solo_range(float d, int kind)
 {
     const char *k = s_cur_wk >= 0 ? s_wk[s_cur_wk].key : "";
-    if (!strcmp(k, "shotgun") && kind != EK_HUNTER) return kind == EK_FLOOD ? s_stand > 0 ? 4.0f : 2.4f : 1.6f;      /* at 17 away it does nothing: let them come; out of the Flood's arms */
+    if (!strcmp(k, "shotgun") && kind != EK_HUNTER) return kind == EK_FLOOD ? s_stand > 0 ? 4.0f : 2.4f : kind == EK_ELITE ? 2.2f : 1.6f;      /* at 17 away it does nothing: let them come; out of the Flood's arms */
     if (s_stand > 0 && kind != EK_HUNTER && d > 3.0f) return s_stand;
     if (GetTickCount() < s_solo_in && kind != EK_HUNTER) return 1.5f;
-    if (d < 3.0f && kind != EK_HUNTER && s_strong < 2) return 0.7f;     /* this near: the melee, not a dance */
+    if (s_strong >= 2 && (kind == EK_ELITE || kind == EK_BRUTE) && s_cur_wk >= 0 && strcmp(k, "shotgun") && strcmp(k, "energy_blade")) return 8.0f;      /* two or more of them: one blow and a burst is the end of him (Cairo's docks, 2026-12-28) */
+    if (d < 3.0f && kind != EK_HUNTER && s_strong < 2) return 1.05f;     /* this near: the melee, not a dance */
     if (kind == EK_SNIPER && !(s_cur_wk >= 0 && s_wk[s_cur_wk].band == 2)) return 2.5f;    /* no rifle: a duel from afar is theirs (Outskirts, 3 minutes of it) */
     if (!strcmp(k, "rocket_launcher") || !strcmp(k, "flak_cannon")) return 9.0f;
     if (!strcmp(k, "sniper_rifle") || !strcmp(k, "beam_rifle")) return 16.0f;
@@ -6942,14 +7091,14 @@ static int yard_brutes(void)      /* the ones that matter: Brutes alive in it */
 /* the ramp out of that yard's pit, between two rocks with little room to spare: a fixed line to drive, a point 1.6 ahead on it */
 static int yard_rail(V3 vp, V3 *to, float *straight)
 {
-    static const float r[][2] = { { 212.5f, 51.5f }, { 209.3f, 54.2f }, { 208.0f, 56.3f }, { 207.0f, 57.9f }, { 205.4f, 58.3f }, { 204.1f, 57.4f }, { 203.2f, 55.8f }, { 201.4f, 52.5f }, { 201.2f, 46.0f },
+    static const float r[][2] = { { 221.6f, 43.4f }, { 218.6f, 46.2f }, { 212.5f, 51.5f }, { 209.3f, 54.2f }, { 208.0f, 56.3f }, { 207.0f, 57.9f }, { 205.4f, 58.3f }, { 204.1f, 57.4f }, { 203.2f, 55.8f }, { 201.4f, 52.5f }, { 201.2f, 46.0f },
         { 201.9f, 43.4f }, { 203.6f, 41.4f }, { 205.2f, 39.5f }, { 207.6f, 38.3f }, { 214.5f, 38.1f }, { 218.6f, 37.2f }, { 219.0f, 34.6f }, { 219.0f, 28.2f }, { 219.0f, 24.9f }, { 217.8f, 23.8f }, { 214.4f, 23.8f },
         { 212.2f, 21.6f }, { 210.6f, 20.0f }, { 208.8f, 18.9f }, { 200.0f, 18.9f }, { 197.4f, 18.0f }, { 195.0f, 16.0f }, { 193.8f, 13.6f }, { 191.0f, 9.6f }, { 189.9f, 7.0f }, { 188.3f, 4.6f }, { 183.0f, 3.6f }, { 180.6f, 5.0f }, { 180.4f, 8.4f }, { 178.0f, 10.2f }, { 173.0f, 11.8f } };      /* along the ledge, round its corner, over the bridge and down the far side */
     const int n = sizeof r / sizeof *r;
     int k, bk = -1; float bd = 2.2f, bt = 0, ahead = 1.6f;
     if (!cliffs_out() || s_sv_hi < 15 || vp.z < 9.0f || vp.z > 15.0f) return 0;
     for (k = 0; k + 1 < n; k++) {
-        if (k >= 5 && vp.z < 12.3f) break;      /* under it, in the pit */
+        if (k >= 7 && vp.z < 12.3f) break;      /* under it, in the pit */
         float dx = r[k + 1][0] - r[k][0], dy = r[k + 1][1] - r[k][1], l2 = dx * dx + dy * dy, t = ((vp.x - r[k][0]) * dx + (vp.y - r[k][1]) * dy) / l2, d;
         t = t < 0 ? 0 : t > 1 ? 1 : t; d = hypotf(vp.x - r[k][0] - dx * t, vp.y - r[k][1] - dy * t);
         if (d < bd) { bd = d; bk = k; bt = t; }
@@ -7134,7 +7283,8 @@ static int drive_obstacle(V3 vp, float *hy, float *thr, DWORD now)
     const float half = s_solo && s_tight_ride ? 0.8f : 1.4f, look = 14.0f;
     float fx = cosf(*hy), fy = sinf(*hy), best_al = look, b_lat = 0, b_r = 0;
     uint32_t size, hw, data, i, b_tag = 0;
-    int b_type = -1;
+    int b_type = -1, on = 0;
+    float oal[24], olat[24], orr[24];
     if (!pool(0x4ECBD0, &size, &hw, &data)) return 0;
     for (i = 0; i < hw; i++) {
         uint32_t e = data + i * size, o;
@@ -7145,6 +7295,7 @@ static int drive_obstacle(V3 vp, float *hy, float *thr, DWORD now)
         if (t != 1 && t != 6 && t != 11) continue;
         if (t == 6 && s_solo && s_tight_ride) continue;      /* the floor map went round that already */
         if (!(o = MEM32(e + 8)) || MEM32(o + 0x14) != NONE_IDX) continue;     /* attached (a turret, a seat): skip */
+        if (drive_on() && ng_obs_has(v3_at(o + 0x30))) continue;      /* it stands: the way goes round it already */
         cx = MEMF(o + 0x30); cy = MEMF(o + 0x34); cz = MEMF(o + 0x38); r = MEMF(o + 0x3C);
         if (!(r > 0.3f && r < 6.0f) || fabsf(cz - vp.z) > 3.0f) continue;     /* no buildings or the ground itself */
         if (s_solo && t == 6 && r > 2.0f) r *= 0.35f;                        /* a tree: its sphere is the crown, the trunk is in the way (the park: a Ghost swerved round empty air for a minute) */
@@ -7153,10 +7304,36 @@ static int drive_obstacle(V3 vp, float *hy, float *thr, DWORD now)
         dx = cx - vp.x; dy = cy - vp.y;
         if (dx * dx + dy * dy < 2.6f * 2.6f) continue;                       /* the bot's own vehicle */
         al = dx * fx + dy * fy; lat = dx * -fy + dy * fx;                    /* lat > 0: on the left */
+        if (on < 24 && al > -1.0f && al - r < look && fabsf(lat) < 14.0f) { oal[on] = al; olat[on] = lat; orr[on] = r; on++; }
         if (al < 1.0f || al - r > best_al || fabsf(lat) > r + half) continue;
         best_al = al - r; b_lat = lat; b_r = r; b_tag = MEM32(o); b_type = t;
     }
     if (b_type < 0) return 0;
+    if (drive_on() && ng_on()) {
+        /* everything ahead at once: the free lane nearest to straight on, with floor under it, and the same lane as before when it is
+         * still free. One thing at a time sent him from a Shadow to a crate and back, into the gap between them (Outskirts' last tunnel, 2026-12-28) */
+        static float keep_x, keep_y; static DWORD keep_t;
+        float at = best_al + b_r, best_c = 1e9f, best_o = 0, o_;
+        int j, me_n = ng_near(vp, 1.5f, 1.8f);
+        if (at < 4.0f) at = 4.0f;
+        for (o_ = -10.0f; o_ <= 10.01f; o_ += 0.5f) {
+            V3 p = v3(vp.x + fx * at - fy * o_, vp.y + fy * at + fx * o_, vp.z);
+            float c = fabsf(o_);
+            int n;
+            for (j = 0; j < on; j++) if (fabsf(oal[j] - at) < orr[j] + 3.0f && fabsf(olat[j] - o_) < orr[j] + 0.9f) break;
+            if (j < on || (n = ng_near(p, 0.6f, 2.0f)) < 0) continue;
+            if (me_n >= 0 && !ng_line(me_n, n)) c += 5.0f;
+            if (now - keep_t < 1500) { float kx = p.x - keep_x, ky = p.y - keep_y, kl = fabsf(kx * -fy + ky * fx); c += kl < 3.0f ? kl * 0.5f : 3.0f; }
+            if (c < best_c) { best_c = c; best_o = o_; }
+        }
+        if (best_c < 1e8f) {
+            keep_x = vp.x + fx * at - fy * best_o; keep_y = vp.y + fy * at + fx * best_o; keep_t = now;
+            *hy = atan2f(keep_y - vp.y, keep_x - vp.x);
+            if (*thr > 0.7f && best_al < 4.0f) *thr = 0.7f;
+            if (now - said_t > 2000) { said_t = now; bot_log("[BOT] driving: %d things ahead: the free lane %.1f to the %s, %.1f ahead\n", on, fabsf(best_o), best_o > 0 ? "left" : "right", at); }
+            return 1;
+        }
+    }
     {
         /* pass on the side that needs the smaller turn: the obstacle's centre left of the line -> go right */
         float side = b_lat > 0 ? -1.0f : 1.0f, off = b_r + half + 0.8f, al = best_al + b_r;
@@ -7201,6 +7378,8 @@ static int drive_unstick(V3 vp, float yaw, float *hy, float *thr, DWORD now)
                 }
             }
             if (dist2d(vp, s_vstuck_pos) < 3.0f) s_vstuck_n++; else { s_vstuck_n = 1; s_vstuck_pos = vp; }
+            int vk = s_solo && s_ng_tank == 1 ? vstuck_near(vp, 3.0f) : -1;      /* the same place 72 times (the bend at the end of Metropolis' tunnel): out at the second time */
+            if (vk >= 0 && s_spots[vk].count > 24 && s_vstuck_n < 7) s_vstuck_n = s_vstuck_n >= 2 ? 8 : s_vstuck_n;
             if (s_vstuck_n >= (s_solo && (s_ng_tank || cliffs_out()) ? 8 : 4) || (s_solo && !cliffs_out() && s_wedge_t && dist3d(vp, s_wedge_at) < 7.0f && now - s_wedge_t < 900000) || (s_solo && !s_ng_tank && !cliffs_out() && s_vstuck_n >= 3 && vstuck_near(vp, 3.0f) >= 0 && s_spots[vstuck_near(vp, 3.0f)].count >= 4)) {      /* a spot known for it: on foot sooner */
                 bot_log("[BOT] driving: stuck %d times at %.1f %.1f: giving this vehicle up\n", s_vstuck_n, vp.x, vp.y);
                 s_vstuck_n = 0; s_drive_stuck_t = now;
@@ -7369,7 +7548,7 @@ static void bot_step(DWORD now)
             if (leader) had = 1;
             solo = !s_mp && s_mode == BOT_LEAD && !had && s_mem_map[0];
             if (solo != s_solo) bot_log("[BOT] solo campaign: %s\n", solo ? "on (slayer fighting, floor map, the level's own squads as the way)" : "off");
-            s_solo = solo; s_solo_me = v3_at(mine + (MEM32(mine + 0x14) != NONE_IDX ? 0x30 : 0x64));
+            s_solo = solo; s_think_t = GetTickCount(); s_solo_me = v3_at(mine + (MEM32(mine + 0x14) != NONE_IDX ? 0x30 : 0x64));
         }
         if (alone) leader = 0;
         if (alone != was_alone) {
@@ -7531,10 +7710,12 @@ static void bot_step(DWORD now)
         if (mode == BOT_DEFEND) range = range < 12 ? range : 12;
         if (mode == BOT_REGROUP) range = 5;
         n_en = find_enemies(eye, my_team, range, en, LOS_MAX);
+        int tiny = s_solo && !in_vehicle ? tiny_find(eye, 5.5f) : 0;
         EnterCriticalSection(&s_los_cs);
         for (i = 0; i < n_en; i++) { s_ask[i].unit = en[i].unit; s_ask[i].at = en[i].at; }
         s_ask_n = n_en;
         if (leader) { s_ask[s_ask_n].unit = leader_idx; s_ask[s_ask_n].at = v3_at(leader + 0x30); s_ask_n++; }
+        else if (tiny && s_ask_n < LOS_SLOTS) { s_ask[s_ask_n].unit = s_tiny_e.unit; s_ask[s_ask_n].at = s_tiny_e.at; s_ask_n++; }
         else if (DMK && s_wlook_idx != NONE_IDX && s_ask_n < LOS_SLOTS) { s_ask[s_ask_n].unit = s_wlook_idx; s_ask[s_ask_n].at = s_wlook_at; s_ask_n++; }
         s_ask_from = eye; s_ask_self = in_vehicle ? vehicle : mine_idx; s_ask_t = now;
         LeaveCriticalSection(&s_los_cs);
@@ -7571,16 +7752,28 @@ static void bot_step(DWORD now)
          * yet the nearest close one; catching up with the leader only close ones count */
         {
             float best = 1e9f, cap = (mode == BOT_FOLLOW && dl > (s_mode == BOT_AUTO ? SET(S_TETHER) : 4.0f)) ? SET(S_CATCHUP) : 1e9f;
+            s_ign_me = eye;
+            int big = 0;      /* an elite or worse beside him: nothing else is worth looking at (the tower on Delta Halo, 2026-12-28: a jackal nobody had tested, 9 off and above, took the aim and changed the weapon with an Honor Guard at 1.5) */
+            if (s_solo && !in_vehicle) {
+                static uint32_t bu = NONE_IDX; static DWORD bt;
+                for (i = 0; i < n_en; i++) {
+                    int k = enemy_kind(en[i].obj);
+                    if (en[i].d > 4.5f || fabsf(en[i].at.z - eye.z) > 1.8f || !(k == EK_ELITE || k == EK_SWORD || k == EK_BRUTE)) continue;
+                    if (en[i].los == 1 && (bu != en[i].unit || now - bt > 200)) { bu = en[i].unit; bt = now; }
+                    else if (en[i].los == 0 && bu == en[i].unit && now - bt < 1200 && en[i].d < 2.2f) en[i].los = 1;
+                    if (en[i].los == 1) big = 1;
+                }
+            }
             for (i = 0; i < n_en; i++) {
                 float d = en[i].d - (en[i].unit == s_target_obj ? (s_solo && now - s_target_since < 1200 ? 8.0f : s_maus_hunt && now - s_maus_hunt < 300 ? 9.0f : 2.5f) : 0) - (s_solo && en[i].d < 2.5f ? 8.0f : 0) - (s_solo && s_newf ? weak_bonus(&en[i]) : 0.0f) - (s_rush_on && now - s_rush_on < 300 && en[i].unit == s_rush_unit ? 60.0f : 0) - ek_bonus(enemy_kind(en[i].obj), en[i].d) -
                           (DMK ? dm_bonus(&en[i], eye, now) : 0.0f);
                 if (en[i].d > cap) continue;
                 if (s_solo && !s_heavy && on_dropship(en[i].obj)) continue;
-                if (en[i].los == 0 || target_ignored(en[i].unit, now)) {
+                if (en[i].los == 0 || (target_ignored(en[i].unit, now) && !(s_solo && en[i].d < 3.5f))) {      /* one that comes up to him is never left alone (Cairo's hangar, 2026-12-28: an elite clubbed him to death unanswered) */
                     if (!hidden || (s_mp && en[i].d - dm_bonus(&en[i], eye, now) < hidden->d - dm_bonus(hidden, eye, now))) hidden = &en[i];
                     continue;
                 }
-                if (en[i].los < 0 && en[i].d > 12.0f) continue;
+                if (en[i].los < 0 && (en[i].d > 12.0f || (big && en[i].d > 4.5f))) continue;
                 /* in a vehicle: targets over 35 degrees up only if this kind of vehicle has hurt such ones (learned:
                  * a Ghost's guns barely tilt up; 2026-12-05 Captain shot the sky). On foot: no limit. */
                 if (in_vehicle && en[i].at.z - eye.z > 2.0f && atan2f(en[i].at.z - eye.z, dist2d(en[i].at, eye)) > 0.6f) {
@@ -7588,6 +7781,15 @@ static void bot_step(DWORD now)
                     if (hv && hv->fail[0] >= 2 && hv->fail[0] > hv->ok[0] * 2) continue;
                 }
                 if (d < best) { best = d; target = &en[i]; }
+            }
+        }
+        if (tiny && (!leader || s_solo)) {      /* the little ones, when nothing worse is as near */
+            s_tiny_e.los = los_of(s_tiny_e.unit, now);
+            if (s_tiny_e.los == 0 && s_tiny_e.d < 1.5f) s_tiny_e.los = 1;
+            if (s_tiny_e.los != 0 && (!target || target->los != 1 || target->d > 7.0f || (s_tiny_e.d < 2.5f && target->d > 3.5f))) {
+                static DWORD said;
+                target = &s_tiny_e;
+                if (now - said > 5000) { said = now; bot_log("[BOT] fight: %d infection forms, the nearest %.1f away (sight %d)\n", tiny, s_tiny_e.d, s_tiny_e.los); }
             }
         }
     }
@@ -7628,13 +7830,23 @@ static void bot_step(DWORD now)
         static V3 dm_pos;
         static DWORD dm_t, hid_ign_until;
         static uint32_t hid_ign = 0xFFFFFFFFu;
-        if (target || in_vehicle || dist2d(me, dm_pos) > 2.0f) { dm_pos = me; dm_t = now; }
+        static DWORD hid_all;      /* campaign: every one behind a wall or not tested yet, for a while (a drone behind a wall flickered in as "not tested" and kept him standing 90 s, and three hours the night before) */
+        if ((target && !(s_solo && target->los != 1 && target->d > 4.0f)) || in_vehicle || (s_solo && (now - s_ride_t < 1000 || now - s_press_t < 1500)) || dist2d(me, dm_pos) > 2.0f) { dm_pos = me; dm_t = now; }
         else if (now - dm_t > 10000) {
             int fresh = hidden && !(hidden->unit == hid_ign && now < hid_ign_until);
             bot_log("[BOT] stood still 10 s at %.1f %.1f %.1f with no enemy in view%s: roaming\n", me.x, me.y, me.z,
                     fresh ? " (a hidden one near: ignoring it 20 s)" : "");
             if (fresh) { hid_ign = hidden->unit; hid_ign_until = now + 20000; }
             dm_pos = me; dm_t = now; s_far_goal = -1; s_far_t = 0;
+            if (s_solo && (hidden || target)) hid_all = now;
+        }
+        if (s_solo && hid_all && now - hid_all < 20000) {
+            if (hidden && hidden->d > 3.0f) hidden = NULL;
+            if (target && target->los != 1 && target->d > 4.0f) target = NULL;
+        }
+        if (s_solo && s_noway_t && now - s_noway_t < 500 && hidden && hidden->unit == s_noway_unit && now >= hid_ign_until) {
+            hid_ign = s_noway_unit; hid_ign_until = now + 20000; s_noway_t = 0;
+            bot_log("[BOT] a hidden one %.1f away with no way to it: on with the level for 20 s\n", hidden->d);
         }
         if (hidden && hidden->unit == hid_ign && now < hid_ign_until) hidden = NULL;
         s_dm_ign = now < hid_ign_until ? hid_ign : 0xFFFFFFFFu;
@@ -7816,7 +8028,21 @@ static void bot_step(DWORD now)
         }
         if (s_drive_idx != NONE_IDX && !in_vehicle && s_drive_idx == s_turret_left) {
             bot_log("[BOT] turret: off it\n");
-            pick_ban(s_drive_idx, now); s_drive_idx = NONE_IDX; s_drive_keep = 0; s_turret_left = NONE_IDX;
+            if (!(s_solo && now - s_deck_t < 3000)) pick_ban(s_drive_idx, now); s_drive_idx = NONE_IDX; s_drive_keep = 0; s_turret_left = NONE_IDX;
+        }
+        if (s_solo && drive_on()) {      /* thrown out of a Ghost that is still there (it tipped over at a crate): the same one again. The 30 s limit counted from the first time in, so it was banned and he walked on (2026-12-28) */
+            static uint32_t rode = NONE_IDX; static DWORD rode_t;
+            if (in_vehicle) { rode = vehicle; rode_t = now; }
+            else if (rode != NONE_IDX) {
+                uint32_t ro = object_ptr(rode);
+                if (now - rode_t < 1500 && ro && !is_turret(ro) && MEM32(ro + 0x14) == NONE_IDX && !vehicle_taken(rode) && !(MEMF(ro + 0xEC) <= 0.0f && MEMF(ro + 0xF0) <= 0.0f && MEMF(ro + 0xEC) != 0.0f) && s_exit_until + 1500 < now && dist3d(me, v3_at(ro + 0x64)) < 12.0f) {
+                    int over = vehicle_overturned(ro);
+                    if (over) { s_flip_idx = rode; s_flip_t = now; s_flip_tries = 0; s_flip_try_t = 0; s_drive_idx = NONE_IDX; }
+                    else { s_drive_idx = rode; s_drive_t = now; s_drive_tries = 0; s_drive_try_t = 0; s_drive_keep = 1; }
+                    bot_log("[BOT] own vehicle: thrown out of it (%s, %.1f away): the same one again\n", over ? "on its side" : "upright", dist3d(me, v3_at(ro + 0x64)));
+                    rode = NONE_IDX;
+                } else if (now - rode_t > 1500) rode = NONE_IDX;
+            }
         }
         if (s_drive_idx != NONE_IDX && !in_vehicle) {
             uint32_t dobj = object_ptr(s_drive_idx);
@@ -7832,6 +8058,9 @@ static void bot_step(DWORD now)
                 if (dv < s_drive_best_d - 1.5f) { s_drive_best_d = dv; s_drive_best_t = now; }
                 else if (now - s_drive_best_t > 8000) dm_noway = 1;
             }
+            if (s_solo && dobj && is_turret(dobj) && (s_life_t > s_drive_t || (now - s_aboard_t < 1500 && now - s_deck_t > 1500))) {      /* an order from before he died, or he is down on the Scarab: dropped, the gun not banned */
+                s_drive_idx = NONE_IDX; s_drive_keep = 0;
+            } else
             if (!dobj || vehicle_taken(s_drive_idx) || now - s_drive_t > (vehicle_level() || s_mp ? 30000u : 15000u) || (s_drive_tries >= 4 && now - s_drive_try_t > 2500) || s_leading ||
                 (leader && !leader_rides && dl < 8.0f && !s_drive_keep) || dm_fight || dm_noway) {
                 bot_log("[BOT] own vehicle: %s\n", dm_fight ? "an enemy close: fighting on foot" :
@@ -7847,11 +8076,11 @@ static void bot_step(DWORD now)
         /* Outskirts' first part is the old town on foot: the wreck in its courtyard took 83 tries and no seat */
         int crowd = 0;
         for (i = 0; i < n_en; i++) if (en[i].d < 28.0f) crowd++;
-        int foot_part = s_solo && ((strstr(s_mem_map, "03a_oldmombasa") && g_h2_ng_bsp == 0) || (strstr(s_mem_map, "03b_newmombasa") && g_h2_ng_bsp == 1) /* the park: gardens and steps */ || (crowd >= 3 && !cliffs_out()) || (target && target->d < (cliffs_out() ? 7.0f : 15.0f)) || (s_wedge_t && now - s_wedge_t < 600000 && dist3d(me, s_wedge_at) < 45.0f));
+        int foot_part = s_solo && ((strstr(s_mem_map, "03a_oldmombasa") && g_h2_ng_bsp == 0) || (strstr(s_mem_map, "03b_newmombasa") && g_h2_ng_bsp == 1) /* the park: gardens and steps */ || (crowd >= 3 && !cliffs_out()) || (now - s_kit_t < 1000 && dist2d(me, s_kit_at) < 25.0f) || (target && target->d < (cliffs_out() ? 7.0f : 15.0f)) || (s_wedge_t && now - s_wedge_t < 600000 && dist3d(me, s_wedge_at) < 45.0f));
         int fly_here = s_solo && s_fly_k >= 0 && !(target && target->d < 5.0f) && fabsf(me.x - s_flights[s_fly_k].ledge.x) < 3.3f && fabsf(me.y - s_flights[s_fly_k].ledge.y) < 8.5f && fabsf(me.z - s_flights[s_fly_k].ledge.z) < 2.0f;
         if (s_solo && s_fly_k >= 0 && fly_journey() && !(target && target->d < 5.0f) && fabsf(me.x - 48.0f) < 9.0f && fabsf(me.y + 14.5f) < 7.0f && fabsf(me.z - 21.4f) < 2.0f) fly_here = 1;
         int tank_here = s_solo && now - s_tank_t < 1500 && dist2d(me, s_tank_at) < 14.0f && !(target && target->d < 5.0f);
-        if (fly_here || tank_here || (s_solo && flood_drive() && !(target && target->d < 5.0f) && !(s_wedge_t && now - s_wedge_t < 30000))) foot_part = 0;
+        if (fly_here || tank_here || (s_solo && (flood_drive() || drive_on()) && !(target && target->d < 5.0f) && !(s_wedge_t && now - s_wedge_t < 30000))) foot_part = 0;
         if (s_mode == BOT_LEAD && s_drive_idx == NONE_IDX && !in_vehicle && !foot_part && (cap_drive || vehicle_level() || fly_here || tank_here) && SET(S_VEH) != 0 && !s_mp &&
             s_hijack_idx == NONE_IDX && s_flip_idx == NONE_IDX && now - s_drive_scan > 1000) {
             float d;
@@ -7964,6 +8193,7 @@ static void bot_step(DWORD now)
                 s_hijack_idx = NONE_IDX;
             }
         }
+        if (s_solo && s_bunk_run && s_push_t && !in_vehicle) s_pick_idx = NONE_IDX;
         if (s_walk_out && s_push_t && !in_vehicle) s_hijack_idx = s_drive_idx = s_flip_idx = s_pick_idx = NONE_IDX;      /* only the way out counts now */
         /* the flag, ball or bomb in its hands: the game lets a carrier neither drive nor man a gun (2026-12-28 District: 4 tries on
          * a turret, 12 s on the way home): no vehicle, turret or steal, and one it was heading for is dropped */
@@ -8004,15 +8234,16 @@ static void bot_step(DWORD now)
         /* ---- a fixed turret: enemies 10-45 away, one within turret_range, near the leader, shields good ---- */
         {
             static DWORD turret_scan;
-            Enemy *ne = target ? target : hidden;
-            if (!s_push_end && !s_ob_carry && s_hijack_idx == NONE_IDX && s_drive_idx == NONE_IDX && s_flip_idx == NONE_IDX && !in_vehicle && SET(S_TURRETS) != 0 &&
-                ne && ne->d > 10.0f && ne->d < 45.0f && mode != BOT_HOLD && mode != BOT_OFF && MEMF(mine + 0xF0) > 0.5f &&
+            Enemy *ne = target ? target : s_solo && now - s_deck_t < 1500 ? NULL : hidden;
+            if (!s_push_end && !s_ob_carry && s_hijack_idx == NONE_IDX && s_drive_idx == NONE_IDX && s_flip_idx == NONE_IDX && !in_vehicle && SET(S_TURRETS) != 0 && !drive_on() &&
+                ne && ne->d > (s_solo && now - s_deck_t < 1500 ? 4.5f : 10.0f) && ne->d < 45.0f && mode != BOT_HOLD && mode != BOT_OFF && MEMF(mine + 0xF0) > (s_solo && now - s_deck_t < 1500 ? 0.9f : 0.5f) &&
                 now - turret_scan > 1000) {
                 float d;
                 uint32_t v;
                 turret_scan = now;
                 v = find_turret(me, SET(S_TURRETR), now, &d);
                 if (v != NONE_IDX && leader && dist2d(v3_at(object_ptr(v) + 0x64), lead) > s_tether_now + 4.0f) v = NONE_IDX;
+                if (v != NONE_IDX && s_solo && fabsf(v3_at(object_ptr(v) + 0x64).z - me.z) > 1.2f) v = NONE_IDX;      /* on a ledge over him (Outskirts' courtyard: 94 tries from under it) */
                 if (v != NONE_IDX && s_mp) {
                     /* the guide: not when a sniper, rockets or a tank is in view; on Foundation ("Turrets are a trap")
                      * and the tight maps, only for an enemy 15-35 away (the open lane a turret covers) unless the spot
@@ -8042,7 +8273,7 @@ static void bot_step(DWORD now)
         } else if (!fo || !vehicle_overturned(fo)) {
             bot_log("[BOT] flip: %s\n", fo ? "the vehicle is back on its wheels" : "the vehicle is gone");
             s_flip_idx = NONE_IDX;
-        } else if (s_flip_tries >= 3 || now - s_flip_t > 15000 || vehicle_taken(s_flip_idx) || target || in_vehicle) {
+        } else if (s_flip_tries >= 3 || now - s_flip_t > 15000 || vehicle_taken(s_flip_idx) || (target && !(s_solo && drive_on() && target->d > 6.0f)) || in_vehicle) {
             bot_log("[BOT] flip: %s\n", target ? "a fight started: later" : s_flip_tries >= 3 ? "could not turn it over (3 tries)" : "gave up");
             if (!target) pick_ban(s_flip_idx, now);
             s_flip_idx = NONE_IDX;
@@ -8198,7 +8429,8 @@ static void bot_step(DWORD now)
         float sh = MEMF(mine + 0xF0);
         const char *why = NULL;
         if (s_drive_tries > 0) { vside_note(MEM32(object_ptr(vehicle)), 0, s_drive_side, 1); s_drive_tries = 0; }
-        if (on != vehicle || now - t_prev > 1000) { on = vehicle; t_on = t_enemy = t_prev = now; engaged = 0; }      /* also when it comes back to the same gun: the old times had it off again at once */
+        int deck = s_solo && vp.x > 478.0f && vp.x < 490.0f && vp.y > 5.0f && vp.y < 13.0f && strstr(s_mem_map, "03b_newmombasa");      /* over the Scarab's deck: this gun is what clears it (144 rounds of rifle: none; 4 s of this: three) */
+        if (on != vehicle || now - t_prev > (s_solo ? 3000u : 1000u)) { on = vehicle; t_on = t_enemy = t_prev = now; engaged = 0; }      /* also when it comes back to the same gun: the old times had it off again at once */
         if (target) { t_enemy = now; engaged += now - t_prev < 300 ? now - t_prev : 0; }
         t_prev = now;
         s_drive_throttle = 0;
@@ -8206,7 +8438,7 @@ static void bot_step(DWORD now)
         if (now - t_enemy > 8000) why = "no enemies for 8 s";
         else if (sh < 0.25f) why = "shields low: this spot is exposed";
         else if (leader && dl > s_tether_now + 8.0f) why = "the other player moved on";
-        if (!why && DMK) {
+        if (!why && DMK && !deck) {
             /* the guide: "hop off the second your shields break" (a spot that has worked for it, score 2+, earns a
              * little more: off at a quarter); "a short window, not a place to live": 25 s at most (12 on Foundation and
              * the tight maps, 10 s more on a good spot); a sniper, rockets or a tank in view: off */
@@ -8219,7 +8451,7 @@ static void bot_step(DWORD now)
         }
         /* Cairo Station walkthrough (2026-12-06): "don't stay on the turret too long or an Elite comes up behind
          * you": an enemy within 6 on this level, behind the gun's facing, gets it off to fight on foot */
-        if (!why) {
+        if (!why && !deck) {
             V3 fw = v3_at(mine + 0x70);
             int i;
             for (i = 0; i < n_en && !why; i++) {
@@ -8231,7 +8463,7 @@ static void bot_step(DWORD now)
         if (why && now > s_exit_until + 3000) {
             s_exit_until = now + 900; s_turret_left = vehicle; on = NONE_IDX;
             bot_log("[BOT] turret: getting off (%s; %.0f s on it, %.0f s shooting)\n", why, (now - t_on) / 1000.0f, engaged / 1000.0f);
-            if (sh < 0.25f || (s_mp && sh < 0.5f && engaged < 4000)) mem_spot(SPOT_TBAD, vp);   /* its own lesson: a spot that got it shot off fast */
+            if (!deck && (sh < 0.25f || (s_mp && sh < 0.5f && engaged < 4000))) mem_spot(SPOT_TBAD, vp);   /* its own lesson: a spot that got it shot off fast */
             else if (engaged > 5000) mem_spot(SPOT_TGOOD, vp);
         }
         if (s_solo && fly_stay()) s_exit_until = 0;
@@ -8364,7 +8596,7 @@ static void bot_step(DWORD now)
                     }
                 }
                 static DWORD low_t;      /* over the landing, low: out, wherever on it that is */
-                if (s_fly_mode || ng_near(vp, 0.8f, 2.2f) < 0 || fabsf(vp.x - s_fly_end.x) > 18.0f || fabsf(vp.x - s_flights[s_fly_k].end.x) > 11.3f || fabsf(vp.y - s_flights[s_fly_k].end.y) > 7.5f || vp.z < s_flights[s_fly_k].foot.z - 0.8f || vp.z > s_flights[s_fly_k].foot.z + 3.0f) low_t = now;
+                if (s_fly_mode || ng_near(vp, 0.8f, 4.2f) < 0 || fabsf(vp.x - s_fly_end.x) > 18.0f || fabsf(vp.x - s_flights[s_fly_k].end.x) > 11.3f || fabsf(vp.y - s_flights[s_fly_k].end.y) > 7.5f || vp.z < s_flights[s_fly_k].foot.z - 0.8f || vp.z > s_flights[s_fly_k].foot.z + 3.8f) low_t = now;
                 else { s_drive_throttle = 0; if (now - low_t > 150 && now > s_exit_until + 1500) { s_exit_until = now + 900; bot_log("[BOT] flight: down at %.1f %.1f %.1f, getting out\n", vp.x, vp.y, vp.z); } }
                 if (now - fly_said > 3000) {
                     fly_said = now;
@@ -8403,8 +8635,8 @@ static void bot_step(DWORD now)
                     if (!target) { want_yaw = s_yard_look; want_pitch = 0; facing_set = 1; }
                 }
                 yerr0 = 0; s_drive_stuck_t = now; s_drive_stuck_pos = vp;
-            } else if (s_solo && target && !flyer && (!s_ng_tank || (s_push_t && s_ng_tank == 2) || flood_drive()) && cap_have && !cap_hold && ng_on() &&
-                       (s_push_t || flood_drive() || s_lesson_n >= 2 || (s_through_t && now - s_through_t < 20000) || kind_near(en, n_en, EK_GUNNER, 30.0f) || MEMF(mine + 0xF0) < 0.35f || (MEMF(object_ptr(vehicle) + 0xEC) > 0 && MEMF(object_ptr(vehicle) + 0xEC) < 0.5f))) {
+            } else if (s_solo && target && !flyer && (!s_ng_tank || (s_push_t && s_ng_tank == 2) || flood_drive() || (s_ng_tank == 1 && now - s_tank_go < 500)) && cap_have && !cap_hold && ng_on() &&
+                       (s_push_t || now - s_tank_go < 500 || flood_drive() || drive_on() || s_lesson_n >= 2 || (s_through_t && now - s_through_t < 20000) || kind_near(en, n_en, EK_GUNNER, 30.0f) || MEMF(mine + 0xF0) < 0.35f || (MEMF(object_ptr(vehicle) + 0xEC) > 0 && MEMF(object_ptr(vehicle) + 0xEC) < 0.5f))) {
                 /* the campaign: a place that beat it, a gun turret near by or hurt: not a duel in the open, past them and on
                  * (Outskirts' last stretch: stole a Ghost, sat trading shots with a Shadow's gun, 100 short of the end) */
                 V3 dg = cap_g, dw;
@@ -8431,12 +8663,16 @@ static void bot_step(DWORD now)
             } else if (target) {
                 if (target->d > 25.0f) s_drive_throttle = 0.5f;
                 else if (target->d < 10.0f) s_drive_throttle = -0.5f;
+                if (s_solo && s_ng_tank == 1 && s_drive_throttle > 0 && ng_on()) {      /* not over an edge toward a far one (Delta Halo's court: on its roof) */
+                    float k;
+                    for (k = 2.0f; k < 5.1f; k += 1.0f) if (ng_near(v3(vp.x + cosf(yaw) * k, vp.y + sinf(yaw) * k, vp.z - 0.6f), 1.0f, 1.3f) < 0) { s_drive_throttle = k < 3.5f ? -0.4f : 0.0f; break; }
+                }
             } else if (cap_have && flyer) {
                 /* flying: look at the next point (a little above it) and go; slow when close or turning hard */
                 float g3 = dist3d(vp, cap_g);
                 want_yaw = atan2f(cap_g.y - vp.y, cap_g.x - vp.x); want_pitch = fly_pitch(vp, cap_g, 1.0f); facing_set = 1;
                 yerr0 = fabsf(wrap(want_yaw - yaw));
-                if (g3 > 2.5f && !cap_hold) s_drive_throttle = yerr0 > 1.2f ? 0.2f : yerr0 > 0.5f || g3 < 8.0f ? 0.6f : 1.0f;
+                if (g3 > (s_solo && s_push_t ? 0.5f : 2.5f) && !cap_hold) s_drive_throttle = yerr0 > 1.2f ? 0.2f : yerr0 > 0.5f || g3 < 8.0f ? 0.6f : 1.0f;
                 if (now - fly_said > 5000) {
                     fly_said = now;
                     bot_log("[BOT] flying: to %.1f %.1f %.1f (%.1f away, %.1f up), pitch %.2f, throttle %.1f, at %.1f %.1f %.1f\n",
@@ -8449,7 +8685,7 @@ static void bot_step(DWORD now)
                 if (onway) dg = dw;      /* alone in the campaign: along the floor map, not straight at the goal */
                 want_yaw = atan2f(dg.y - vp.y, dg.x - vp.x); want_pitch = 0; facing_set = 1;
                 yerr0 = fabsf(wrap(want_yaw - yaw));
-                if (gd > 3.0f && !cap_hold) s_drive_throttle = yerr0 < (onway ? 0.6f : 1.0f) ? 1.0f : 0.4f;
+                if (gd > (s_solo && s_push_t ? 0.5f : 3.0f) && !cap_hold) s_drive_throttle = yerr0 < (onway ? 0.6f : 1.0f) ? 1.0f : 0.4f;
                 if (onway && yerr0 < 0.12f && gd > 40.0f) s_boost_t = now + 150;
             }
         } else {
@@ -8474,13 +8710,41 @@ static void bot_step(DWORD now)
         if (!(s_solo && fly_stay()) && !(s_solo && s_ng_tank == 2 && strstr(s_mem_map, "08b_")) && !nogun_alone && !(s_boost_t && now - s_through_t < 1000) && !(cliffs_out() && s_push_t) && board_flee(vp, s_last_drive_tag, en, n_en, now)) {
             want_yaw = s_flee_yaw; want_pitch = 0; facing_set = 1; steer_only = 1; s_drive_throttle = 1.0f;
         }
+        if (s_solo && !flyer && flood_drive() && vp.x > 427.0f && vp.x < 437.0f && fabsf(vp.y + 28.0f) < 6.0f && vp.z < -150.0f && now > s_exit_until + 3000) {      /* the way out at the end of the drive is a doorway for people (2026-12-29: sat in its Ghost before it and died, twice) */
+            bot_log("[BOT] driving: the way out is too narrow for this: on foot from here\n"); s_exit_until = now + 900; s_drive_throttle = 0; s_turret_left = vehicle; s_tunnel_t = now;
+        }
+        if (s_solo && !flyer && now - s_kit_t < 500 && dist2d(vp, s_kit_at) < 6.0f && now > s_exit_until + 3000) { bot_log("[BOT] driving: the weapon is %.1f away: getting out for it\n", dist2d(vp, s_kit_at)); s_exit_until = now + 900; s_drive_throttle = 0; s_turret_left = vehicle; }
+        if (s_solo && !flyer && !cliffs_out() && !flood_drive() && s_mode == BOT_LEAD && !target && n_en == 0 && s_ng_tank != 1) {      /* the way on is not for vehicles (the hospital's door: a minute in front of it in a Ghost) */
+            static DWORD st_t, last; static V3 st;
+            if (now - last > 1000 || dist2d(vp, st) > 1.2f) { st = vp; st_t = now; }
+            last = now;
+            if (now - st_t > 7000 && now > s_exit_until + 5000) { bot_log("[BOT] driving: 7 s on one spot with nobody about: on foot from here\n"); s_exit_until = now + 900; s_drive_throttle = 0; s_turret_left = vehicle; s_tunnel_t = now; st_t = now; }
+        }
+        if (s_solo && !flyer && s_push_t && s_bunk_run && dist2d(vp, s_push_at) < 6.0f && fabsf(vp.z - s_push_at.z) < 2.5f && now > s_exit_until + 3000) { bot_log("[BOT] driving: at the bunker's door: out and in\n"); s_exit_until = now + 900; s_drive_throttle = 0; s_turret_left = vehicle; }
+        if (s_solo && !flyer && s_push_t && !cliffs_out() && dist3d(vp, s_push_at) < 7.0f) {      /* parked just short of the save place (Metropolis' park exit: 3 away for 95 s): the last steps on foot */
+            static DWORD still_t; static V3 still;
+            if (now - still_t > 60000 || dist2d(vp, still) > 0.8f) { still = vp; still_t = now; }
+            if (now - still_t > 4000 && now > s_exit_until + 5000) { bot_log("[BOT] driving: standing %.1f short of the save place: on foot from here\n", dist3d(vp, s_push_at)); s_exit_until = now + 900; s_drive_throttle = 0; s_turret_left = vehicle; still_t = now; }
+        }
+        static DWORD s_ram_t;
+        if (cliffs_out() && !s_ng_tank && s_sv_hi >= 15 && s_yard == 0 && vp.x > 204.5f && vp.x < 210.5f && vp.y > 55.0f && vp.y < 60.5f && vp.z > 11.2f) {      /* wedged in the ramp between its rocks (19 times): the rest on foot */
+            static DWORD still_t, last; static V3 still; static int tries;
+            if (now - last > 12000) tries = 0;
+            if (now - last > 1500 || dist2d(vp, still) > 1.2f) { still = vp; still_t = now; }
+            last = now;
+            if (now - still_t > 1200 && now - s_ram_t > 2500) {
+                if (++tries > 4 && now > s_exit_until + 5000) { bot_log("[BOT] yard: wedged in the ramp at %.1f %.1f: out, on foot from here\n", vp.x, vp.y); s_exit_until = now + 900; s_drive_throttle = 0; s_turret_left = vehicle; }
+                else { s_ram_t = now; bot_log("[BOT] yard: wedged in the ramp at %.1f %.1f: back and at it again (%d)\n", vp.x, vp.y, tries); }
+            }
+        }
         s_tight_ride = cliffs_out() && !s_ng_tank;
         if (s_tight_ride && s_drive_throttle > 0) {      /* a Ghost goes where its nose points, not where he looks: full speed and boost only when both agree (Uprising 2026-12-27: slid into the rocks and on to its roof) */
             V3 vf = v3_at(object_ptr(vehicle) + 0x70);
             static DWORD slope_t; static float slope_yaw; float ne; V3 rail; float straight = 0;
-            if (s_yard == 0 && s_ng_tank != 2 && yard_rail(vp, &rail, &straight)) { want_yaw = atan2f(rail.y - vp.y, rail.x - vp.x); want_pitch = 0; facing_set = 1; steer_only = 1; s_drive_throttle = 1.0f; s_ride_wp = rail; slope_t = 0; }
+            if (s_yard == 0 && s_ng_tank != 2 && yard_rail(vp, &rail, &straight)) { want_yaw = atan2f(rail.y - vp.y, rail.x - vp.x); want_pitch = 0; facing_set = 1; steer_only = 1; s_drive_throttle = (vp.x < 214.0f && vp.y > 36.0f && vp.y < 47.0f) || (vp.x > 213.0f && vp.y > 42.0f) ? 0.5f : 1.0f; s_ride_wp = rail; slope_t = 0; }      /* the corner before the bridge: over its edge at full speed, on its roof (2026-12-29) */
 
-            if (straight > 5.0f && fabsf(wrap(want_yaw - atan2f(vf.y, vf.x))) < 0.2f) { s_ride_wp = v3(vp.x + vf.x * 7.0f, vp.y + vf.y * 7.0f, vp.z); s_boost_t = now + 150; }
+            if (s_ram_t && now - s_ram_t < 800) { s_drive_throttle = -1.0f; s_boost_t = 0; } else if (s_ram_t && now - s_ram_t < 2000) s_boost_t = now + 150;
+            if (straight > 5.0f && !(vp.x < 214.0f && vp.y > 36.0f && vp.y < 54.0f && vp.z > 11.0f) && !(vp.x > 211.0f && vp.y > 42.0f) && fabsf(wrap(want_yaw - atan2f(vf.y, vf.x))) < 0.2f) { s_ride_wp = v3(vp.x + vf.x * 7.0f, vp.y + vf.y * 7.0f, vp.z); s_boost_t = now + 150; }
             if (straight == 0 && s_yard == 0 && vf.z < -0.2f) {      /* down a bank it rolls over when it turns: straight on to the foot of it (2 s at most) */
                 if (!slope_t) { slope_t = now; slope_yaw = atan2f(vf.y, vf.x); }
                 if (now - slope_t < 2000) { want_yaw = slope_yaw; want_pitch = 0; facing_set = 1; steer_only = 1; if (s_drive_throttle < 0.6f) s_drive_throttle = 0.6f; }
@@ -8492,15 +8756,15 @@ static void bot_step(DWORD now)
                 if (now - last > 500 || fabsf(wrap(n1 - n0)) > 0.25f) { n0 = n1; s_drive_stuck_t = now; s_drive_stuck_pos = vp; }
                 last = now;
             }
-            if (ne > 1.0f) s_drive_throttle = 0.2f; else if (ne > 0.5f && s_drive_throttle > 0.6f) s_drive_throttle = 0.6f;
-            if (ne > 0.3f || dist2d(vp, s_ride_wp) < 6.0f || fabsf(vf.z) > 0.22f) s_boost_t = 0;
+            if (s_drive_throttle < 0) ; else if (ne > 1.0f) s_drive_throttle = 0.2f; else if (ne > 0.5f && s_drive_throttle > 0.6f) s_drive_throttle = 0.6f;
+            if ((ne > 0.3f || dist2d(vp, s_ride_wp) < 6.0f || fabsf(vf.z) > 0.22f) && !(s_ram_t && now - s_ram_t > 800 && now - s_ram_t < 2000 && ne < 0.4f)) s_boost_t = 0;
             if (fabsf(vf.z) > 0.3f && s_drive_throttle > 0.7f && vf.z < 0) s_drive_throttle = 0.7f;      /* downhill at full speed it rolls over */
         }
         {
             float hy = want_yaw;
             if (s_solo && s_ng_tank && target && s_mode == BOT_LEAD) { s_drive_stuck_t = now; s_drive_stuck_pos = vp; }     /* a tank rocking in a fight is not stuck */
             int u = drive_unstick(vp, yaw, &hy, &s_drive_throttle, now);
-            if (s_fly_on && u && !s_fly_mode && fabsf(vp.x - s_flights[s_fly_k].end.x) < 13.2f && fabsf(vp.y - s_flights[s_fly_k].end.y) < 8.0f && vp.z > s_flights[s_fly_k].foot.z - 1.5f && vp.z < s_flights[s_fly_k].foot.z + 3.0f) { u = 0; s_drive_throttle = 1.0f; }      /* over the landing's lip: on, inward */
+            if (s_fly_on && u && !s_fly_mode && fabsf(vp.x - s_flights[s_fly_k].end.x) < 15.0f && fabsf(vp.y - s_flights[s_fly_k].end.y) < 8.0f && vp.z > s_flights[s_fly_k].foot.z - 1.5f && vp.z < s_flights[s_fly_k].foot.z + 5.0f) { u = 0; s_drive_throttle = 1.0f; }      /* over the landing's lip: on, inward */
             if (s_fly_on && u && now >= s_fly_up && now >= s_exit_until) { s_fly_from = vp; if (gt_run(fly_open)) { s_fly_up = now + 3500; s_fly_up0 = s_fly_up; bot_log("[BOT] flight: caught at %.1f %.1f %.1f: off to %.1f\n", vp.x, vp.y, vp.z, s_fly_out); } s_fly_state = 0; u = 0; }      /* never out in the air: up and back, then a new way */
             if (s_fly_on && now < s_fly_up && fly_stay()) { if (s_fly_up - now > 1500) s_fly_up = now + 1500; want_yaw = s_fly_out; want_pitch = -0.2f; s_drive_throttle = 1.0f; facing_set = 1; steer_only = 1; s_fly_state = 0; }
             else if (s_fly_on && now < s_fly_up) { want_yaw = s_fly_out; want_pitch = 0.6f; if (now >= s_fly_up - 300 && vp.z < s_flights[s_fly_k].end.z + 4.0f && s_fly_up - s_fly_up0 < 9000 && dist2d(vp, s_flights[s_fly_k].end) < 34.0f) s_fly_up += 500; s_drive_throttle = fabsf(wrap(want_yaw - yaw)) < 1.0f ? 1.0f : 0.1f; facing_set = 1; steer_only = 1; s_fly_state = 0; }
@@ -8650,7 +8914,7 @@ static void bot_step(DWORD now)
                 dest = v3(vp.x + vf.x * tf - vf.y * tl, vp.y + vf.y * tf + vf.x * tl, me.z);
             }
         }
-        int gh = s_newv && s_mp && !big && !fl && !is_turret(dvo) && dvn && strstr(dvn, "ghost"), g_ok = 0, g_rnd = 0;
+        int gh = s_newv && !big && !fl && !is_turret(dvo) && dvn && strstr(dvn, "ghost"), g_ok = 0, g_rnd = 0;
         V3 g_seat = vp;
         if (gh) {
             /* the game's own test for a Ghost's seat (entry marker 0.18 ahead of its middle, looking back; from the map and the
@@ -8697,7 +8961,7 @@ static void bot_step(DWORD now)
         (void)round_it;
         int off_level = s_newv && s_mp && fabsf(vp.z - me.z) > 1.4f && (gt || !is_turret(dvo));      /* on the roof above it (Coagulation's base: 36 tries at a Banshee 2.4 to 4.5 below) */
         if (off_level) press = 0;
-        if (s_newv && s_mp && !off_level && (gt || !is_turret(dvo)) && dist2d(me, vp) < 4.0f) s_brd_t = now;
+        if (s_newv && (s_mp || gh) && !off_level && (gt || !is_turret(dvo)) && dist2d(me, vp) < 4.0f) s_brd_t = now;
         if (s_solo && wr && dist2d(me, vp) < 6.0f && now - s_drive_t < 14000) { s_wr_to = dest; s_wr_t = now; }
         static uint32_t over_idx = NONE_IDX; static DWORD over_t;
         if (((s_newf && s_solo) || s_mp) && !wr && (!fl || (s_mp && MEMF(dvo + 0x84) < 0.0f)) && !is_turret(dvo) && vehicle_overturned(dvo) && (over_idx != s_drive_idx || now - over_t < 9000)) {
@@ -8711,7 +8975,7 @@ static void bot_step(DWORD now)
             if (over_idx == s_drive_idx && !vehicle_overturned(dvo)) over_idx = NONE_IDX;
             if (now > s_drive_try_t + (wr && !s_mp ? 2000 : 3000)) {
                 if (s_drive_tries > 0) vside_note(MEM32(dvo), 0, s_drive_side, 0);   /* the last try did not get it in */
-                s_drive_try_t = now; s_board_until = now + (s_newv && s_mp ? 2300 : 1500); s_drive_tries++; s_drive_side = k;
+                s_drive_try_t = now; s_board_until = now + (s_newv && (s_mp || gh) ? 2300 : 1500); s_drive_tries++; s_drive_side = k;
                 if (big) { V3 q = v3_at(dvo + 0x70); float ax = me.x - vp.x, ay = me.y - vp.y; bot_log("[BOT] own vehicle: %.1f ahead, %.1f left of its middle%s\n", ax * q.x + ay * q.y, ay * q.x - ax * q.y, at_door ? "" : " (no way to its door in 9 s)"); }
                 bot_log("[BOT] own vehicle: %s, %s rules: getting in (try %d, %s side; %.1f from its middle, %.1f from the seat point, height %+.1f)\n", dvk, s_newv ? "new" : "old", s_drive_tries, s_side_names[k], dist2d(me, vp), dist2d(me, dest), vp.z - me.z);
             }
@@ -8753,7 +9017,7 @@ static void bot_step(DWORD now)
             else if (now + 80 > s_board_until && top > -900) { bot_log("[BOT] own vehicle: on its nose: jumped %.2f above its middle at most, %.1f from it\n", top - vp.z, dist2d(me, vp)); top = -999; }
             want_pitch = atan2f(vp.z + 0.1f - me.z - 0.6f, dist2d(me, vp) > 0.4f ? dist2d(me, vp) : 0.4f);
         }
-        if (now < s_board_until && s_newv && s_mp && (gt || !is_turret(dvo))) {
+        if (now < s_board_until && s_newv && (s_mp || gh) && (gt || !is_turret(dvo))) {
             /* the game looks once, when X has been down a quarter second: not facing the seat then, that press is lost however
              * long it is held (2026-12-28: every entry came 0.25 s after the press, 2 of 3 tries were lost turning) */
             static DWORD ok_t;
@@ -8804,6 +9068,7 @@ static void bot_step(DWORD now)
         uint32_t plat = NONE_IDX;
         if (s_solo && (strstr(s_mem_map, "04b_floodlab") || strstr(s_mem_map, "05a_deltaapproach"))) lift = 0;      /* its lifts are in the story's own steps */
         if (lift) { ctl = control_near(me, 9.0f, 2.5f, &cat); plat = lift_platform(me, 15.0f, &lp); }
+        if (lift && s_solo && g_h2_ng_bsp == 3 && plat != NONE_IDX && lp.z < -5.5f && lp.y < -40.0f && strstr(s_mem_map, "01b_spacestation")) lift = 0;      /* Cairo's big lift is down: its slope is walked, and over it (s_ng_cross) */
         if (lift && ctl != NONE_IDX) {
             /* auto120 on The Arbiter: the platform (hanger_lift) starts at the bottom; the switch calls it up, then
              * the player steps on and presses again to ride down. Its place is the object's +0x30 (it moved from
@@ -8821,7 +9086,16 @@ static void bot_step(DWORD now)
                 here = fabsf(lp.z - me.z) < 1.5f;
                 on = here && dist2d(me, lp) < 1.4f;   /* 1.8 counted 124.5 (behind the wall past the switch) as on it */
             }
-            if (plat == NONE_IDX) {
+            if (s_solo && !on && g_h2_ng_bsp == 3 && plat != NONE_IDX && me.z > 2.3f && me.y < -55.0f && lp.y < -50.0f && lp.z > -2.5f && strstr(s_mem_map, "01b_spacestation")) {
+                /* Cairo's big lift: open to the landing only (y -60.5), along its sides there is a gap; it leaves by itself after 50 s,
+                 * and nothing calls it back (2026-12-28: a minute at its side, then it went without him). Even just gone: down onto it */
+                V3 to = lp;
+                if (fabsf(me.x) > 2.2f) to = v3(me.y > -61.8f ? me.x : 0.0f, -62.5f, me.z);
+                else { s_probe_off_until = now + 400; s_unstick_until = 0; s_cross_t = now; }
+                what = "the platform is here: onto it from the front";
+                move.x = to.x - me.x; move.y = to.y - me.y; moving = 1;
+                if (!target) { want_yaw = atan2f(move.y, move.x); facing_set = 1; }
+            } else if (plat == NONE_IDX) {
                 want_press = now - ctl_pressed_t > 15000;
                 what = "no platform seen: pressing the switch";
                 if (!want_press && dist2d(me, cap_g) > 0.8f) { move.x = cap_g.x - me.x; move.y = cap_g.y - me.y; moving = 1; }
@@ -8946,6 +9220,7 @@ static void bot_step(DWORD now)
             move.x = dest.x - me.x; move.y = dest.y - me.y;
             /* there (an objective that says "stay here": a plant spot, a hill): standing still is not being stuck */
             moving = move.x * move.x + move.y * move.y > 0.0625f;
+            if (s_solo && !moving && dist2d(me, cap_g) > 1.0f && move.x * move.x + move.y * move.y > 0.0009f) moving = 1;      /* only a point on the way, not the place itself */
             if (!target && moving) { want_yaw = atan2f(move.y, move.x); facing_set = 1; }
         }
     } else if (s_leading && (mode == BOT_FOLLOW || mode == BOT_DEFEND) && !in_vehicle) {
@@ -9040,7 +9315,10 @@ static void bot_step(DWORD now)
             move.x = go->at.x - me.x; move.y = go->at.y - me.y; moving = 1;
         }
         else if (!go && leader && dl > SET(S_FOLLOW)) { move.x = lead.x - me.x; move.y = lead.y - me.y; moving = 1; }
-        if (s_solo && s_dash && cap_have && !cap_hold && ng_on()) {
+        if (s_solo && s_dash && !s_push_hard && target && target->los == 1 && target->d < 7.0f && enemy_kind(target->obj) == EK_FLOOD && holds_deadly(target->obj)) {      /* not past one with a shotgun: shoot it first */
+            static DWORD said;
+            if (now - said > 3000) { said = now; bot_log("[BOT] running: a Flood with a gun that kills at once, %.1f away: shooting it first\n", target->d); }
+        } else if (s_solo && s_dash && cap_have && !cap_hold && ng_on() && !(s_aboard_t && now - s_aboard_t < 1500 && now - s_deck_t > 1500)) {
             V3 wp;
             go = NULL; moving = 0;
             if (nav_next(me, cap_g, now, &wp)) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_route_used = 1; }
@@ -9078,11 +9356,22 @@ static void bot_step(DWORD now)
                     break;
                 }
         }
+#define NEEDLES (s_solo && s_cur_wk >= 0 && !strcmp(s_wk[s_cur_wk].key, "needler"))      /* its burst takes his own shields too: from 1.0 at a Sentinel full to nothing in half a second (2026-12-28) */
+        /* body against body the blow and the shots go past (melee under 0.6: 0 of 10 hit, 1.0 to 1.2: 6 of 10; Cairo 2026-12-28): a step back */
+        if (s_solo && !s_dash && !s_push_t && target && target->los == 1 && dist2d(target->at, me) < (NEEDLES ? 2.2f : 0.8f) && fabsf(target->at.z - me.z) < 1.0f && enemy_kind(target->obj) != EK_HUNTER && ng_on()) {
+            float ax = me.x - target->at.x, ay = me.y - target->at.y, al = sqrtf(ax * ax + ay * ay), aa; int t;
+            aa = al > 0.05f ? atan2f(ay, ax) : wrap(yaw + 3.1416f);
+            for (t = 0; t < 5; t++) {      /* straight back, or off to a side where there is floor */
+                float b = aa + (t & 1 ? 0.6f : -0.6f) * ((t + 1) / 2);
+                if (ng_near(v3(me.x + cosf(b) * 0.8f, me.y + sinf(b) * 0.8f, me.z), 0.45f, 0.6f) >= 0) { move.x = cosf(b); move.y = sinf(b); moving = 1; go = NULL; break; }
+            }
+        }
         /* the straight line ran it into a wall: the learned route to the same place instead */
         if (moving && go && (now < s_noapproach_until || (DMK && go != target) || (s_solo && ng_on()))) {
             V3 wp, goal = v3(me.x + move.x, me.y + move.y, go->at.z);
             if (nav_next(me, goal, now, &wp)) { move.x = wp.x - me.x; move.y = wp.y - me.y; s_route_used = 1; }
             else if (s_solo && ng_on() && go == target && go->los == 1 && go->d > 5.0f && !s_cross_0) { move.x = move.y = 0; moving = 0; }      /* in view with no way to it: shoot from here */
+            else if (s_solo && ng_on() && go != target && go->los != 1 && !s_cross_0 && ng_near(me, 0.8f, 1.0f) >= 0) { s_noway_unit = go->unit; s_noway_t = now; }
         }
     }
 
@@ -9102,7 +9391,13 @@ static void bot_step(DWORD now)
             }
         }
     }
+#define DRY_RUN (s_solo && s_push_t && s_push_hard && s_dry_run == s_push_t)
 #define GRABBING (s_grab_t && now - s_grab_t < 500)
+    if (DRY_RUN && s_pick_idx != NONE_IDX) {      /* that run: only a gun that lies ahead of him, and one is enough */
+        uint32_t po = object_ptr(s_pick_idx); V3 pa = po ? v3_at(po + 0x64) : me;
+        if (!po || dist3d(pa, me) > 5.0f || (now - s_dry_run > 6000 && dist3d(pa, me) > 1.8f) || dist2d(pa, s_push_at) > dist2d(me, s_push_at) + 0.5f || !all_empty(mine)) s_pick_idx = NONE_IDX;
+    }
+    if (s_solo && s_bunk_run && s_push_t) s_pick_idx = NONE_IDX;      /* the bunker's door first (a rifle 25 away turned him round half way, 2026-12-28) */
     if (s_ob_carry || (s_push_end && !s_all_empty && !GRABBING)) s_pick_idx = NONE_IDX;   /* carrying the flag, ball or bomb: X would drop it for a weapon */
     if (s_solo && !in_vehicle && s_push_end) {      /* on a run too: what is in its hands (2026-12-26: it pressed the switch every 1.2 s, back and forth) */
         uint32_t wi, w = current_weapon(mine, &wi); int k;
@@ -9134,6 +9429,7 @@ static void bot_step(DWORD now)
         if (cliffs_out() && w && !weak && strstr(tag_name(MEM32(w)), "shotgun") && (!other || (!sword_in(other) && other_rounds + (int16_t)MEM16(other + 0x22C) <= 40))) weak = 2;      /* open ground with next to nothing but a shotgun */
         if (w && !energy && cur_rounds == 0 && (!other || (other_rounds == 0 && MEM16(other + 0x22C) == 0))) need = 2;
         else if (w && !energy && cur_rounds <= (energy_named(MEM32(w)) ? 10 : s_wpn_max)) need = 1;
+        if (s_solo && need == 1 && other && !sword_in(other) && !strstr(tag_name(MEM32(other)), "plasma_pistol") && other_rounds + (int16_t)MEM16(other + 0x22C) >= 40) need = 0;      /* the other gun is well filled: that one first (2026-12-28: left the fight every 90 s for a gun a floor up) */
         if (!w && s_solo) {     /* empty hands (the start of Cairo Station): any weapon lying about */
             if (s_weapon_type < 0) s_weapon_type = 2;
             need = 2;
@@ -9153,6 +9449,8 @@ static void bot_step(DWORD now)
             wt = now;
         }
         s_all_dry = need == 2 || (w && cur_rounds <= 3 && other && other_rounds <= 3 && !MEM16(w + 0x22C) && !MEM16(other + 0x22C) && !sword_in(w) && !sword_in(other));
+        s_ckp_rounds = !w ? 0 : (sword_in(w) || (other && sword_in(other))) ? 99 : cur_rounds + (int16_t)MEM16(w + 0x22C) + other_rounds + (other ? (int16_t)MEM16(other + 0x22C) : 0);
+        if (s_solo && now - s_gon_t < 500 && need < 2 && s_ckp_rounds <= 45 && (!target || target->d > 5.0f)) need = 2;      /* on the gondola with little left: the guns of the dead before the next ones board */
         if (s_pick_idx == NONE_IDX) s_pick_want = 0;
         if (s_pick_idx != NONE_IDX) {
             uint32_t po = object_ptr(s_pick_idx);
@@ -9180,6 +9478,7 @@ static void bot_step(DWORD now)
                 else if (s_pick_near && now - s_pick_near > (s_newf && n_en && MEMF(mine + 0xF0) < 0.1f ? 1500u : s_solo ? 9000u : 4000u)) why = "at it 4 s and it didn't come up";
                 else if (need == 0 && !s_pick_want) why = "ammo is fine now";
                 else if (GRABBING) why = NULL;
+                else if (LOOTING) why = NULL;
                 else if (target && need < 2 && (s_pick_want ? target->d < (s_solo ? 3.5f : 6.0f) && wd > 3.0f : target->d < (s_solo ? 6.0f : 12.0f))) why = "an enemy is too close";
                 else if (s_retreat && need < 2 && !(s_pick_want && wd < 3.0f)) why = "falling back";
                 if (why) {
@@ -9202,10 +9501,15 @@ static void bot_step(DWORD now)
             uint32_t found;
             int auto_tether = s_mode == BOT_AUTO && leader;
             s_pick_scan = now;
-            s_find_good = weak;
-            found = find_ground_weapon(me, need == 1 && w && !weak ? MEM32(w) : NONE_IDX, need == 2 ? (now - s_dry_t > 8000 ? s_solo ? 50.0f : 30.0f : s_solo && foes_end() ? 35.0f : 14.0f) : weak ? (weak == 2 ? 30.0f : 14.0f) : 9.0f,
+            s_find_good = weak; s_find_level = s_solo && need == 1 && !weak;
+            found = find_ground_weapon(me, need == 1 && w && !weak ? MEM32(w) : NONE_IDX, need == 2 ? DRY_RUN ? 5.0f : (now - s_dry_t > 8000 ? s_solo ? 50.0f : 30.0f : s_solo && foes_end() ? 35.0f : 14.0f) : weak ? (weak == 2 ? 30.0f : 14.0f) : 9.0f,
                                        auto_tether ? &lead : NULL, SET(S_TETHER), now, &d);
-            s_find_good = 0;
+            s_find_good = 0; s_find_level = 0;
+            if (found != NONE_IDX && s_solo && now - s_gon_t < 500 && !gon_has(v3_at(object_ptr(found) + 0x64))) { pick_ban(found, now); found = NONE_IDX; }      /* not in this car */
+            if (found != NONE_IDX && s_solo && ng_on() && now - s_gon_t > 500 && s_st_reach && (d > 2.0f || fabsf(object_ptr(found) ? MEMF(object_ptr(found) + 0x6C) - me.z : 0) > 0.9f)) {      /* no way to it on foot: 16 s against a wall for each (Regret's third tower, 2026-12-29) */
+                int na = ng_near(me, 1.2f, 1.2f), nb = ng_near(v3_at(object_ptr(found) + 0x64), 1.2f, 1.0f);
+                if (na >= 0 && story_flood(na) > 150 && (nb < 0 || s_st_reach[nb] != 1)) { bot_log("[BOT] weapon pickup: no way to the one %.1f away: another\n", d); pick_ban(found, now); found = NONE_IDX; s_pick_scan = now - 500; }
+            }
             if (found != NONE_IDX) {
                 uint32_t fo = object_ptr(found);
                 s_pick_idx = found; s_pick_t = now; s_pick_near = 0; s_pick_hold = 0;
@@ -9221,7 +9525,7 @@ static void bot_step(DWORD now)
         if (DMK && w) {
             static DWORD scan_t, said_t;
             static uint32_t said_idx = NONE_IDX;
-            if (s_pick_idx != NONE_IDX || need || s_retreat || s_ob_urgent || (target && target->d < (s_solo ? 5.0f : 18.0f))) s_wlook_idx = NONE_IDX;
+            if (DRY_RUN || s_pick_idx != NONE_IDX || need || s_retreat || s_ob_urgent || (target && target->d < (s_solo ? 5.0f : 18.0f))) s_wlook_idx = NONE_IDX;
             else if (s_wlook_idx != NONE_IDX) {
                 uint32_t lo = object_ptr(s_wlook_idx);
                 int seen = lo ? los_of(s_wlook_idx, now) : 0;
@@ -9257,7 +9561,10 @@ static void bot_step(DWORD now)
                             if (!strcmp(s_wk[k].key, "shotgun") && now - s_aboard_t < 1000 && s_wk[s_cur_wk].band && s_wk[s_oth_wk].band) {       /* the Scarab's inside is narrow */
                                 want = 1.0f; weak_oth = gone || s_wk[s_oth_wk].band == 2;
                             }
-                            if (!gone && !energy_named(MEM32(lo)) && weapon_rounds(lo) + (int16_t)MEM16(lo + 0x22C) <= 10) want = -1.0f;      /* next to nothing in it */
+                            if (!gone && !energy_named(MEM32(lo)) && weapon_rounds(lo) + (int16_t)MEM16(lo + 0x22C) <= (BLASTS(k) ? 1 : 10)) want = -1.0f;      /* next to nothing in it (a handful of rods or rockets is a full one) */
+                            if (!strcmp(s_wk[k].key, "shotgun") && now - s_deck_t < 1500 && (BLASTS(s_cur_wk) || BLASTS(s_oth_wk)) && weapon_rounds(lo) + (int16_t)MEM16(lo + 0x22C) >= 5) {      /* over the Scarab: the rockets are no use on a grate nor inside, the shotgun is */
+                                want = 1.0f; weak_oth = BLASTS(s_oth_wk) != 0;
+                            }
                             if (want > 0 && !gone && now - s_solo_took < 20000 && s_solo_took > s_life_t) want = -1.0f; else if (want > 0 && !(weak_oth && now - s_switch_t <= 1500)) s_solo_took = now;      /* not back and forth */
                             if (gone && target && target->d < 14.0f && cur_rounds > 10) want = -1.0f;      /* not an empty gun in hand with one of them there (Gravemind: six seconds of it at 3 away) */
                             if (gone && s_boss_t && now - s_boss_t < 1000) want = -1.0f;      /* round Tartarus' platform there is no going for it */
@@ -9335,7 +9642,7 @@ static void bot_step(DWORD now)
                         if (!close_by && n_ammo < 60) mem_spot(SPOT_AMMO, at);   /* a cap: the memory is shared with falls and deaths */
                     }
             }
-            if (need != 2 || s_pick_idx != NONE_IDX) ammo_goal = -1;
+            if (need != 2 || s_pick_idx != NONE_IDX || DRY_RUN) ammo_goal = -1;
             else if (now - s_dry_t > 12000) {
                 if (ammo_goal >= 0 && (ammo_goal >= s_spot_n || s_spots[ammo_goal].kind != SPOT_AMMO)) ammo_goal = -1;
                 if (ammo_goal >= 0 && dist2d(v3(s_spots[ammo_goal].x, s_spots[ammo_goal].y, s_spots[ammo_goal].z), me) < 2.5f) {
@@ -9367,6 +9674,12 @@ static void bot_step(DWORD now)
                     if (!target) { want_yaw = atan2f(wp.y - me.y, wp.x - me.x); facing_set = 1; }
                 }
             }
+        }
+        if (s_solo && s_pick_idx != NONE_IDX && now - s_press_t < 300 && dist3d(s_press_at, me) < 3.0f && !GRABBING) {      /* at a switch: no gun farther off now (2026-12-29: two minutes between the plug's switch and a gun) */
+            static DWORD p0, p1;
+            if (now - p1 > 3000) p0 = now;
+            p1 = now;
+            if (now - p0 < 20000 && object_ptr(s_pick_idx) && dist3d(v3_at(object_ptr(s_pick_idx) + 0x64), me) > 1.2f) s_pick_idx = NONE_IDX;
         }
         s_pick_on = 0;
         if (s_pick_idx != NONE_IDX && object_ptr(s_pick_idx)) {
@@ -9454,7 +9767,7 @@ static void bot_step(DWORD now)
             (s_wk[s_cur_wk].band == 2 || !strcmp(s_wk[s_cur_wk].key, "magnum"))) {      /* a head shot kills once no shield is in the way */
             int ek = enemy_kind(target->obj);
             V3 h;
-            if ((MEMF(target->obj + 0xF0) <= 0.02f || (s_hurt_unit == target->unit && s_hurt_ms > 800) || ek == EK_GRUNT || ek == EK_JACKAL || ek == EK_SNIPER) && ek != EK_HUNTER && ek != EK_FLOOD && ek != EK_DRONE &&
+            if (target != &s_tiny_e && (MEMF(target->obj + 0xF0) <= 0.02f || (s_hurt_unit == target->unit && s_hurt_ms > 800) || ek == EK_GRUNT || ek == EK_JACKAL || ek == EK_SNIPER) && ek != EK_HUNTER && ek != EK_FLOOD && ek != EK_DRONE &&
                 head_of(target->obj, &h)) {
                 static DWORD said;
                 at.x += h.x - target->at.x; at.y += h.y - target->at.y; at.z += h.z - target->at.z; s_head_aim = 1;
@@ -9526,7 +9839,8 @@ static void bot_step(DWORD now)
             /* on top of it: turning away gets it shot in the back (Cairo's airlock, 2026-12-25): it fights with melee */
             if (s_solo) {
                 {   static V3 past[3];
-                    static DWORD past_t, calm_t;
+                    static DWORD past_t, calm_t; static int part = -1;
+                    if (part != g_h2_ng_bsp) { part = g_h2_ng_bsp; past[0] = past[1] = past[2] = me; s_quiet_ok = 0; }      /* the next part of the level: no way back through its door (Cairo's airlock, 2026-12-28: two minutes at it) */
                     if (!n_en && !hidden) {
                         if (now - past_t > 1000) { past_t = now; past[2] = past[1]; past[1] = past[0]; past[0] = me; if (!calm_t) calm_t = now; }
                         if (calm_t && dist3d(past[0], me) > 8.0f) { past[0] = past[1] = past[2] = me; }      /* put somewhere else */
@@ -9735,6 +10049,15 @@ static void bot_step(DWORD now)
     if (in_vehicle && (vehicle == s_drive_idx || bus)) s_out_stick[1] = stick(s_drive_throttle);   /* driving: throttle */
     s_out_buttons = 0; s_out_analog = 0;
 
+    static DWORD s_ride_z_t;      /* carried up or down at an even pace: a lift (The Arbiter, 2026-12-28: his own grenade, twice from full health) */
+    {
+        static DWORD t; static float z0, dz0; float dz;
+        if (now - t >= 250) {
+            dz = (me.z - z0) * 250.0f / (now - t);
+            if (s_solo && !in_vehicle && now - t < 600 && fabsf(dz) > 0.1f && fabsf(dz) < 1.0f && fabsf(dz - dz0) < 0.06f && !(ng_on() && ng_near(me, 0.6f, 0.3f) >= 0)) s_ride_z_t = now;      /* a ramp of the floor map is no lift (Oracle's control room: six grenades held on its ramps) */
+            dz0 = dz; z0 = me.z; t = now;
+        }
+    }
     /* ---- grenades: thrown in an arc at a cluster or at one behind cover, not near the leader ---- */
     if (!in_vehicle && now >= s_throw_until) {
         Enemy *g = hidden && (!target || hidden->d < target->d + 3) ? hidden : target;
@@ -9747,6 +10070,7 @@ static void bot_step(DWORD now)
             const char *why = g->los != 1 && g->d < 9.0f ? "behind cover and close (it could bounce back)" :
                               grenade_unsafe(my_team, mine, eye, g->at, 7.0f, leader ? &lead : NULL);
             static DWORD said;
+            if (!why && s_solo && now - s_ride_z_t < 700) why = "on a moving lift (it lands beside him)";
             if (why && (nearby >= 1 || g->los == 1) && now - said > 5000) { said = now; bot_log("[BOT] grenade held: %s\n", why); }
             int dm_st = s_mp && g->slot >= 0 && g->slot < DM_P ? s_dk[g->slot].style : 0;
             if (!why && ((s_solo && g->los == 1 && g->d > 4.5f && (enemy_kind(g->obj) == EK_ELITE || (s_hurt_unit == g->unit && s_hurt_ms > 1000))) || nearby >= 1 || (g->los == 1 && g->d > 9.0f) || (dm_st == 1 && g->los == 1 && g->d > 6.0f) ||
@@ -9874,7 +10198,7 @@ static void bot_step(DWORD now)
         else if (target && target->los == 1) {
             int k = enemy_kind(target->obj);
             if (s_solo && k == EK_HUNTER) { if (hunter_dance(me, mine, target, en, n_en, now, &move)) moving = 1; }
-            else if ((k == EK_HUNTER && target->d < 7.0f) || ((k == EK_SWORD || (s_solo && k == EK_FLOOD && holds_sword(target->obj) && !sword_has(mine))) && target->d < 6.0f)) {
+            else if ((k == EK_HUNTER && target->d < 7.0f) || ((k == EK_SWORD || (s_solo && k == EK_FLOOD && ((holds_sword(target->obj) && !sword_has(mine)) || holds_deadly(target->obj)))) && target->d < 6.0f)) {
                 move.x = me.x - target->at.x; move.y = me.y - target->at.y;
                 /* sideways a little too, so it does not back into the wall behind */
                 move.x += -move.y * 0.4f * s_strafe_dir; move.y += move.x * 0.4f * s_strafe_dir;
@@ -9918,6 +10242,13 @@ static void bot_step(DWORD now)
         V3 wp;      /* no rounds left: waiting at a distance does nothing (The Arbiter's bottling room, a minute long): to it by the floor map */
         if (ng_next(me, target->at, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; }
     }
+    else if (s_solo && !in_vehicle && now < s_solo_in && !s_push_t && !s_heavy && target && target->d > 5.0f && target->d < 25.0f && s_my_sh > 0.5f && enemy_kind(target->obj) != EK_HUNTER) {
+        V3 wp; static DWORD said;      /* his shots end in something between them: round it by the floor map, not a dance at a pit's rim with magazine after magazine (Cairo's second hangar, 2026-12-28) */
+        if (ng_on() && ng_next(me, target->at, now, &wp) == 1) {
+            move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1;
+            if (now - said > 5000) { said = now; bot_log("[BOT] fight: to it by the floor map, %.1f away\n", target->d); }
+        }
+    }
     if (s_solo && !in_vehicle) {
         V3 lt;
         int lk = lift_step(me, target && target->los == 1 && target->d < 9.0f, now, &lt);
@@ -9926,6 +10257,7 @@ static void bot_step(DWORD now)
             if (lk == 1) { move.x = lt.x - me.x; move.y = lt.y - me.y; moving = 1; }
             else if (lk == 3) moving = 0;
         }
+        s_has_sword = sword_has(mine);
         lk = cable_step(me, target && target->los == 1 && target->d < 5.0f, n_en > 2 || (target && target->los == 1), now, &lt);
         if (lk) {
             s_rim_t = 0; if (!ng_on()) s_cross_t = now; s_probe_off_until = now + 400;
@@ -9957,6 +10289,10 @@ static void bot_step(DWORD now)
     if (s_solo && !in_vehicle && now - s_cross_t > 400 && now - s_go_t > 400 && now - s_cut_t > 400) {      /* a Flood carrier near: back from it, shooting */
         int b = -1; static DWORD said;
         for (i = 0; i < n_en; i++) if (en[i].d < 5.0f && en[i].los == 1 && fabsf(en[i].at.z - me.z) < 2.5f && flood_bomb(en[i].obj) && (b < 0 || en[i].d < en[b].d)) b = i;
+        uint32_t twi;
+        if (b < 0 && target == &s_tiny_e && target->d < 4.0f && !sword_in(current_weapon(mine, &twi))) {      /* shooting on the way back from the little ones: they burst on what they reach */
+            move.x = me.x - target->at.x; move.y = me.y - target->at.y; moving = 1; s_unstick_until = 0;
+        }
         if (b >= 0) {
             move.x = me.x - en[b].at.x; move.y = me.y - en[b].at.y; moving = 1; s_unstick_until = 0;
             if (now - said > 8000) { said = now; bot_log("[BOT] fight: a Flood carrier %.1f away: backing off\n", en[b].d); }
@@ -9964,7 +10300,7 @@ static void bot_step(DWORD now)
     }
     if (s_solo && !in_vehicle && ng_on() && target && target->los == 1 && target->d < 5.5f && enemy_kind(target->obj) == EK_BRUTE && fabsf(target->at.z - me.z) < 2.0f && now - s_cross_t > 400 && now - s_go_t > 400) {
         uint32_t bwi, bw = current_weapon(mine, &bwi);      /* a Brute coming on: shooting on the way back from it, to where the others are not */
-        if (bw && !sword_in(bw) && weapon_rounds(bw) > 0) {
+        if (bw && !sword_in(bw) && weapon_rounds(bw) > 0 && now >= s_lip_until) {
             float bs = -1e9f; int bk = -1, k; static DWORD said;
             for (k = 0; k < 12; k++) {
                 float a = k * 0.5235988f, m = 9.0f; V3 q = v3(me.x + cosf(a) * 2.0f, me.y + sinf(a) * 2.0f, me.z);
@@ -9979,30 +10315,43 @@ static void bot_step(DWORD now)
             }
         }
     }
+    if (s_solo && !in_vehicle && target && now < s_lip_until && ng_on() && MEMF(mine + 0xF0) > 0.4f) {      /* the edge of a step between them (Gravemind's first hall, 2026-12-29: 4 min of shots into it): up to where it stands */
+        V3 wp;
+        if (target->d > 1.6f && ng_next(me, target->at, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_unstick_until = 0; }
+    }
     if (s_solo && !in_vehicle && foes_end() && ng_on() && (n_en || (s_fetch_on && now - s_fetch_on < 4000))) {      /* shields gone among Covenant that run out: back to where this life began (it was safe enough to save there), not behind the nearest box */
         static DWORD bk_t; static int bk; static V3 to;
         float sh = MEMF(mine + 0xF0), far_ = 0, nd = 99.0f, nl_ = 99.0f;
         {      /* the Mausoleum's bridge: its script only wants somebody at the entrance (x 405), so each life starts with a run for it, and on inside under the gallery: past x 421 it saves */
-            static DWORD dl; static int odd; static DWORD run_t;
+            static DWORD dl; static int odd; static DWORD run_t; static V3 run_at;
             if (s_life_t && dl != s_life_t && now - s_life_t < 4000 && sh > 0.9f && strstr(s_mem_map, "07a_") && me.x > 380.0f && me.x < 402.0f && fabsf(me.y + 172.0f) < 4.0f) {
                 int a = ng_near(v3(411.0f, -172.0f, -7.9f), 3.0f, 2.0f);
-                dl = s_life_t; odd = ++s_run_n % 3 == 0;      /* from farther back, after a while of fighting, he arrives in one piece */
+                { int k, w = 0; for (k = 0; k < n_en; k++) if (dist2d(en[k].at, v3(402.0f, -172.0f, 0)) < 6.0f) w++; dl = s_life_t; odd = ++s_run_n % 3 == 0 && w < 4 && me.x > 391.0f; }      /* from farther back, after a while of fighting, he arrives in one piece */
                 bot_log("[BOT] story: the entrance is %.0f away: %s\n", 405.0f - me.x, a < 0 ? "no floor known there" : odd ? "a run for it" : "a fight this time");
                 if (a >= 0 && odd) { s_push_at = ng_v(a); s_push_t = run_t = now; s_push_hard = 1; s_push_d = dist3d(me, s_push_at); s_dash = 1; s_rush_t = now; }
             }
             static DWORD seen0; if (!seen0) seen0 = now;      /* no life begun yet after a load */
+            int hn = n_en > 0; { int k; for (k = 0; k < n_en; k++) if (enemy_kind(en[k].obj) != EK_HUNTER) hn = 0; if (me.x < 361.0f) hn = 0; }      /* only the two Hunters left, and they came to this end: past them, the entrance is empty */
             int inway = 0; { int k; for (k = 0; k < 12; k++) if (s_foe_seen[k].t && now - s_foe_seen[k].t < 8000 && s_foe_seen[k].at.x > me.x && s_foe_seen[k].at.x < 398.0f) inway++; }
-            if (!run_t && !(s_maus_in && now - s_maus_in < 600000) && (inway <= 2 || now - (s_life_t ? s_life_t : seen0) > 150000u) && now - (s_life_t ? s_life_t : seen0) > (s_life_t ? 22000u : 30000u) && sh > 0.95f && (s_status_rounds >= 50 || now - (s_life_t ? s_life_t : seen0) > 150000u) && strstr(s_mem_map, "07a_") && me.x > 377.5f && me.x < 402.0f && fabsf(me.y + 172.0f) < 4.0f) {      /* close up and few of them about: 3 of 4 such runs got in, from farther back 2 of 9 */
+            if (!run_t && !(s_maus_in && now - s_maus_in < 600000) && (inway <= 2 || now - (s_life_t ? s_life_t : seen0) > 150000u) && now - (s_life_t ? s_life_t : seen0) > (s_life_t ? 22000u : 30000u) && sh > 0.95f && (hn || s_status_rounds >= 50 || now - (s_life_t ? s_life_t : seen0) > 150000u) && strstr(s_mem_map, "07a_") && me.x > (hn ? 361.0f : 377.5f) && me.x < 402.0f && fabsf(me.y + 172.0f) < 4.0f) {      /* close up and few of them about: 3 of 4 such runs got in, from farther back 2 of 9 */
                 int a = ng_near(v3(411.0f, -172.0f, -7.9f), 3.0f, 2.0f);
-                if (a >= 0) { bot_log("[BOT] story: the entrance is %.0f away: a run for it from here (%d in the way)\n", 405.0f - me.x, inway); s_push_at = ng_v(a); s_push_t = run_t = now; s_push_hard = 1; s_push_d = dist3d(me, s_push_at); s_dash = 1; s_rush_t = now; }
+                if (a >= 0) { bot_log("[BOT] story: the entrance is %.0f away: a run for it from here (%d in the way%s)\n", 405.0f - me.x, inway, hn ? ", Hunters only" : ""); s_push_at = ng_v(a); s_wait_t = 0; s_push_t = run_t = s_run_t = now; s_push_hard = 1; s_push_d = dist3d(me, s_push_at); s_dash = 1; s_rush_t = now; }
             }
             if (run_t && s_push_t && now - run_t < 40000 && me.x > 404.0f && s_push_at.x < 415.0f) {
                 int a = ng_near(v3(424.0f, -182.0f, -9.3f), 2.0f, 1.0f);
                 bot_log("[BOT] story: at the entrance, shields %.2f body %.2f: on, under the gallery%s\n", sh, MEMF(mine + 0xEC), a < 0 ? " (no floor known there)" : "");
                 if (a >= 0) { s_push_at = ng_v(a); s_push_t = run_t = now; s_push_hard = 1; s_push_d = dist3d(me, s_push_at); }
             }
-            if (run_t && s_push_t && s_push_hard && now - run_t < 24000 && me.x > 366.0f) { s_run_t = now; bk = 0; bk_t = now; s_rush_on = now; s_rush_unit = NONE_IDX; s_unstick_until = 0; { V3 wp; s_ng_own = s_push_at; s_ng_own_t = now; if (ng_next(me, s_push_at, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; } }
-                if (me.x > 384.0f && me.x < 402.0f) {      /* the emptiest lane of the bridge's five: he ran into whoever stood in the middle of the ramp and was held there */
+            if (!run_t && bridge_rods(me) && rod_dash(now) && sh > 0.12f) {      /* to the rod gun at once, before they come to meet him: no grenade, no step back */
+                V3 wp; static DWORD said; float gd = dist2d(me, s_rod_at);
+                if (now - said > 9000) { said = now; bot_log("[BOT] fight: a dash for the rod gun, %.1f away, shields %.2f\n", gd, sh); }
+                s_run_t = now; bk = 0; bk_t = now; s_rush_on = now; s_rush_unit = NONE_IDX; s_unstick_until = 0; s_dash = 1; s_ng_own = s_rod_at; s_ng_own_t = now;
+                if (gd > 0.7f) { if (gd > 2.0f && ng_next(me, s_rod_at, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; } else { move.x = s_rod_at.x - me.x; move.y = s_rod_at.y - me.y; } moving = 1; } else { move.x = move.y = 0; moving = 0; }
+            }
+            if (run_t && s_push_t && s_push_hard) run_at = s_push_at;
+            else if (run_t && now - run_t < 26000 && me.x > 360.0f && !(s_life_t > run_t) && dist2d(me, run_at) > 2.0f) { s_push_at = run_at; s_push_t = now; s_push_hard = 1; s_push_d = dist3d(me, run_at); s_dash = 1; s_wait_t = 0; }      /* other rules (waiting, back to the save place) ended it after a step or two */
+            if (run_t && s_push_t && s_push_hard && now - run_t < 26000 && me.x > 360.0f) { s_run_t = now; bk = 0; bk_t = now; s_rush_on = now; s_rush_unit = NONE_IDX; s_unstick_until = 0; { V3 wp; s_ng_own = s_push_at; s_ng_own_t = now; if (ng_next(me, s_push_at, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; } }
+                if (me.x > (hn ? 371.0f : 384.0f) && me.x < 402.0f) {      /* the emptiest lane of the bridge's five: he ran into whoever stood in the middle of the ramp and was held there */
                     static int lane = -1; int ln, bl = -1; float bs = 1e9f;
                     for (ln = 0; ln < 6; ln++) {
                         float y = -174.3f + ln * 0.93f, c = 0.35f * fabsf(y - me.y) + (ln == lane ? -0.4f : 0.0f) + (me.x > 398.0f ? 0.5f * fabsf(y + 172.2f) : 0.0f); V3 q = { me.x + 2.0f, y, me.z };
@@ -10010,7 +10359,7 @@ static void bot_step(DWORD now)
                         for (i = 0; i < n_en; i++) {
                             float ax = en[i].at.x - me.x, ay = fabsf(en[i].at.y - y);
                             if (ax < -0.3f || ax > 6.0f || fabsf(en[i].at.z - me.z) > 2.0f) continue;
-                            if (ay < 1.1f) c += (1.1f - ay) * (ax < 3.0f ? 4.0f : 2.0f);
+                            if (ay < (hn ? 2.2f : 1.1f)) c += ((hn ? 2.2f : 1.1f) - ay) * (ax < 3.0f ? 4.0f : 2.0f);
                         }
                         if (c < bs) { bs = c; bl = ln; }
                     }
@@ -10022,10 +10371,10 @@ static void bot_step(DWORD now)
         if (!bk) to = refuge(me);
         far_ = dist2d(me, to);
         for (i = 0; i < n_en; i++) { float a = dist2d(en[i].at, me), b = dist2d(en[i].at, to); if (a < nd) nd = a; if (b < nl_) nl_ = b; }
-        if (!bk && sh < 0.4f && nd < 24.0f && far_ > (dist2d(to, s_life_at) > 0.1f ? 1.5f : 4.0f) && far_ < 26.0f && fabsf(to.z - me.z) < 5.0f && (nl_ > 5.0f || dist2d(to, s_life_at) > 0.1f) && now - bk_t > 1500) {
+        if (!bk && sh < 0.4f && nd < 24.0f && far_ > (dist2d(to, s_life_at) > 0.1f ? 1.5f : 4.0f) && far_ < (strstr(s_mem_map, "07a_") && me.x > 366.0f && me.x < 400.0f ? 42.0f : 26.0f) && fabsf(to.z - me.z) < 5.0f && (nl_ > 5.0f || dist2d(to, s_life_at) > 0.1f) && now - bk_t > 1500) {
             bk = 1; bk_t = now; bot_log("[BOT] fight: shields %.2f: back to %.1f %.1f where it saved (%.0f away)\n", sh, to.x, to.y, far_);
         }
-        if (bk && (s_hood_off || sh > 0.95f || now - bk_t > 14000 || s_life_t > bk_t || far_ > 30.0f)) { bk = 0; bk_t = now; }
+        if (bk && (s_hood_off || sh > 0.95f || now - bk_t > 18000 || s_life_t > bk_t || far_ > 44.0f)) { bk = 0; bk_t = now; }
         {      /* one at the foot of the ramp: cloaked, a punch, and back (a Jackal's shield stops shots from the front, not that) */
             static uint32_t vic; static DWORD t0, dbg; int v = -1; float bd = s_ndl ? 4.5f : 13.0f; int safe = dist2d(to, s_life_at) > 0.1f;
             {   /* a full needler lies behind them: that first, once a life */
@@ -10088,6 +10437,9 @@ static void bot_step(DWORD now)
             int out = !bk && n_en >= (s_refuge_ms < 300000 ? 3 : 2) && !s_all_dry && !(s_refuge_ms < 300000 && s_life_t && now - s_life_t < 20000 && sh > 0.45f && s_status_rounds > 5) && dist2d(to, s_life_at) > 0.1f && (!s_life_t || now - s_life_t < s_refuge_ms || (s_ndl && s_refuge_ms >= 300000));
             if (out && s_push_t) { s_push_t = 0; s_push_hard = 0; s_dash = 0; bot_log("[BOT] fight: no run through %d of them\n", n_en); }
             if (!out || far2 < 1.8f) lash = 0; else if (far2 > 3.6f) lash = 1;
+            if (lash && s_pick_idx != NONE_IDX && s_pick_d0 < 7.0f && sh > 0.6f) {      /* a gun just outside: pulled back from it each time (the ledge, 2026-12-29: 3 min with a plasma pistol, 89 rounds 2.5 away) */
+                static DWORD gun_said; lash = 0; if (now - gun_said > 8000) { gun_said = now; bot_log("[BOT] fight: a gun %.1f away: out of the doorway for it\n", s_pick_d0); }
+            }
             if (lash) {
                 V3 wp;
                 if (now - said > 15000) { said = now; bot_log("[BOT] fight: %d of them: fighting from the doorway at %.1f %.1f (%.0f away)\n", n_en, to2.x, to2.y, far2); }
@@ -10101,22 +10453,40 @@ static void bot_step(DWORD now)
             if (ng_next(me, to, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_unstick_until = 0; }
         }
     }
+    { V3 ug, wp;
+      if (s_solo && !in_vehicle && ng_on() && under_hold(me, now, &ug)) {
+        s_ng_own = ug; s_ng_own_t = now;
+        if (ng_next(me, ug, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_unstick_until = 0; }
+      } }
     if (s_solo && !in_vehicle && s_got_t && now - s_got_t < 12000 && s_life_t < s_got_t && foes_end() && ng_on() && dist2d(me, s_got_at) > 1.5f) {      /* a save place reached: back, so that it saves */
         V3 wp;
         if (ng_next(me, s_got_at, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_unstick_until = 0; }
     }
     if (s_solo && !in_vehicle && !s_retreat && s_cur_wk >= 0) {
-        V3 ov;
-        if (overlook(me, s_wk[s_cur_wk].band > 0 && s_wk[s_cur_wk].power >= 0.2f, target != NULL, now, &ov)) {
+        V3 ov; int oi, left = 0;
+        for (oi = 0; oi < 4; oi++) { uint32_t o = MEM32(mine + 0x218 + oi * 4), op = o != NONE_IDX ? object_ptr(o) : 0; if (op) left += weapon_rounds(op); }
+        if (overlook(me, s_wk[s_cur_wk].band > 0 && s_wk[s_cur_wk].power >= 0.2f, target != NULL, n_en > 0, left, now, &ov)) {
             move.x = ov.x - me.x; move.y = ov.y - me.y; moving = dist2d(me, ov) > 0.5f; if (!moving) move.x = move.y = 0;
             s_unstick_until = 0; s_stuck_t = now; s_jump_until = 0;
         }
     }
-    if (s_solo && !in_vehicle && s_maus_in && now - s_maus_in < 600000 && !n_en && s_pick_idx == NONE_IDX && strstr(s_mem_map, "07a_") && me.x > 368.0f && me.x < 403.6f && fabsf(me.y + 172.0f) < 5.0f && now - s_grab_t > 1500) {      /* out on the bridge for a gun: straight back in (a step he was once held up at is shut on the floor map for minutes, and he looked for another way) */
-        static V3 lp; static DWORD lt; V3 g = { fabsf(me.y + 172.2f) > 1.0f ? me.x + 2.0f : 407.0f, -172.2f, me.z };
+    {   /* the bridge, empty now, for the rod gun or the needler that lies there: along its middle, another lane and a jump where a dead Hunter lies in the way */
+        static DWORD lt; static V3 lp; static int ln; static const float lane[3] = { -172.2f, -173.3f, -171.1f };
+        if (s_solo && !in_vehicle && s_maus_in && now - s_maus_in < 600000 && !n_en && now - s_rod_want < 500 && strstr(s_mem_map, "07a_") && me.x > 368.0f && me.x < 403.6f && fabsf(me.y + 172.0f) < 5.0f) {
+            float gd = dist2d(me, s_rod_at); V3 g = s_rod_at;
+            if (gd > 2.2f) { g.x = me.x + (s_rod_at.x > me.x ? 2.0f : -2.0f); g.y = lane[ln]; if (fabsf(me.y - lane[ln]) > 1.0f) g.x = me.x; }
+            move.x = g.x - me.x; move.y = g.y - me.y; moving = gd > 0.5f; if (!moving) move.x = move.y = 0;
+            s_unstick_until = 0; s_got_t = 0; s_stuck_t = now; s_ng_own = s_rod_at; s_ng_own_t = now;
+            if (now - lt > 1000) { if (moving && now - lt < 3000 && dist2d(lp, me) < 0.5f) { s_jump_until = now + 200; ln = (ln + 1) % 3; } lp = me; lt = now; }
+            goto errand_done;
+        }
+    }
+    if (s_solo && !in_vehicle && s_maus_in && now - s_maus_in < 600000 && !n_en && strstr(s_mem_map, "07a_") && me.x > 368.0f && me.x < 403.6f && fabsf(me.y + 172.0f) < 5.0f && ((s_pick_idx == NONE_IDX && now - s_grab_t > 1500) || (me.x > 399.0f && fabsf(me.y + 172.2f) > 2.2f))) {      /* out on the bridge for a gun: straight back in (a step he was once held up at is shut on the floor map for minutes, and he looked for another way) */
+        static V3 lp; static DWORD lt; V3 g = { fabsf(me.y + 172.2f) > 1.0f ? me.x + (me.x < 399.0f ? 0.2f : 2.0f) : 407.0f, -172.2f, me.z };      /* to the middle first: along the rail the ramp's edge stops him (2026-12-29, a minute) */
         move.x = g.x - me.x; move.y = g.y - me.y; moving = 1; s_unstick_until = 0; s_got_t = 0; s_stuck_t = now;
         if (now - lt > 1200) { if (dist2d(lp, me) < 0.6f) s_jump_until = now + 200; lp = me; lt = now; }
     }
+errand_done: ;
     if (s_solo && !in_vehicle && strstr(s_mem_map, "07a_") && me.x > 403.5f && me.x < 434.0f && me.y > (me.x < 420.0f || now - s_blade_go < 3000 || (s_maus_in && now - s_maus_in < 600000) ? -184.0f : -177.0f) && me.y < -167.0f && !(s_run_t && now - s_run_t < 1000) && ng_on()) {      /* the Mausoleum's entrance (it saves there): the corner just inside, till the two sides in the room have thinned each other out */
         static DWORD ct, said; static int left = 9, in; V3 h = { 406.8f, -174.9f, -7.9f }; float d = dist2d(me, h);      /* the side passage off the entrance: neither the bridge nor the room sees into it */
         if (now - ct > 1000) {
@@ -10138,6 +10508,11 @@ static void bot_step(DWORD now)
             if (left > many || sh < (now - s_blade_go < 1000 ? 0.02f : me.y < -176.6f && me.z > -8.3f ? 0.35f : 0.55f)) { if (hunt) bot_log("[BOT] entrance: back behind the corner, shields %.2f, %d left\n", sh, left); hunt = 0; }
             else if (!hunt && sh > 0.95f && !s_all_dry) { hunt = 1; bot_log("[BOT] entrance: %d left: at them\n", left); }
             if (kind_has(mine, "flak_cannon") && kind_has(mine, "needler")) s_pick_idx = NONE_IDX;
+            if (LOOTING) {      /* the loaded gun first */
+                V3 wp; s_hole_t = s_cross_t = now; s_unstick_until = 0; s_ng_own = s_loot_at; s_ng_own_t = now; s_got_t = 0;
+                if (dist2d(me, s_loot_at) > 0.6f || fabsf(me.z - s_loot_at.z) > 1.2f) { if (dist2d(me, s_loot_at) < 1.5f || ng_next(me, s_loot_at, now, &wp) != 1) wp = s_loot_at; move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; } else { move.x = move.y = 0; moving = 0; }
+                goto corner_done;
+            }
             if (left > 2 && !hunt && s_pick_idx != NONE_IDX && (s_all_dry || (sh > 0.9f && left <= many))) goto corner_done;
             if (hunt && left > 0) {
                 s_maus_hunt = now; s_got_t = 0;
@@ -10173,6 +10548,13 @@ static void bot_step(DWORD now)
                 else if (s_maus_hn) { if (target && target->d < 8.0f && enemy_kind(target->obj) == EK_HUNTER) { V3 b = { me.x > 412.0f ? 407.5f : 402.0f, -172.3f, -7.9f }, wp; if (ng_next(me, b, now, &wp) == 1) { move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_unstick_until = 0; s_ng_own = b; s_ng_own_t = now; } } }      /* the two Hunters alone: shooting on the way back from them, out over the bridge if need be */
                 else if (spot.y < -177.0f && me.y < -176.6f && me.z > -8.3f) {      /* on their gallery: on along it till one is in sight, then at it with the needles from where he stands */
                     static DWORD jt; static V3 jp; V3 wp = me.y > -179.2f ? v3(417.7f, -179.7f, -7.3f) : v3(418.4f, -181.7f, -7.3f);      /* the gallery has a hole at x 417-420: round it by the back wall, from where all of them stand in one line */
+                    {   /* nothing in sight from there for 10 s and rounds in the gun: to the front edge, down at them from above, till the shields go (they stood below it for minutes, 2026-12-29) */
+                        static DWORD on, seen; static int front; uint32_t wi, cw = current_weapon(mine, &wi); int rn = cw ? weapon_rounds(cw) + (int16_t)MEM16(cw + 0x22C) : 0;
+                        if (now - on > 1500) { front = 0; seen = now; }
+                        on = now; if (target && target->los == 1) seen = now;
+                        if (!front && now - seen > 10000 && rn >= 2 && !s_all_dry && sh > 0.95f) { front = 1; bot_log("[BOT] entrance: %d left and none in sight: to the gallery's front edge, %d rounds\n", left, rn); }
+                        if (front) wp = v3(418.7f, -178.2f, -7.3f);
+                    }
                     if (target && target->los == 1 && target->d < 3.2f) wp = v3(417.2f, -178.4f, -7.3f);
                     if (dist2d(me, wp) > 0.45f) {
                         move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_unstick_until = 0; s_stuck_t = now; s_ng_own = wp; s_ng_own_t = now;
@@ -10192,12 +10574,20 @@ static void bot_step(DWORD now)
             }
         }
         if (left > 2 || (left > 0 && !s_maus_hn && MEMF(mine + 0xF0) < 0.95f)) {
+            static DWORD hj; if (now > hj) hj = 0;
             if (now - said > 15000) { said = now; bot_log("[BOT] entrance: holding its corner, %.1f away, %d of them left in the room, shields %.2f\n", d, left, MEMF(mine + 0xF0)); }
             if (d < 0.4f) in = 1; else if (d > 0.9f) in = 0;
-            if (me.y < -178.3f && me.z > -8.3f && me.x < 421.0f) { V3 g = { 419.6f, -180.1f, -9.3f }; in = 0; move.x = g.x - me.x; move.y = g.y - me.y; moving = 1; s_ng_own = h; s_ng_own_t = now; }      /* off the gallery by its hole into the tunnel: out of their sight at once */
+            if (s_all_dry && target && target->los == 1 && target->d < 4.0f && fabsf(target->at.z - me.z) < 0.9f && MEMF(mine + 0xF0) > 0.55f && enemy_kind(target->obj) != EK_HUNTER && !holds_sword(target->obj)) {      /* empty hands and one of them right there: at it with the fist, not looking at it (two minutes, 2026-12-29) */
+                static DWORD said2; if (now - said2 > 5000) { said2 = now; bot_log("[BOT] entrance: empty hands: at the one %.1f away with the fist\n", target->d); }
+                move.x = target->at.x - me.x; move.y = target->at.y - me.y; moving = 1; in = 0; s_hole_t = now;
+            }
+            else if (me.y < -178.3f && me.z > -8.3f && me.x < 421.4f) { static V3 hp; static DWORD ht; V3 g = { 420.4f, -180.2f, -9.3f }; in = 0; s_hole_t = now; s_cross_t = now; if (now - ht > 900) { if (now - ht < 2500 && dist2d(hp, me) < 0.25f) hj = now + 150; hp = me; ht = now; } move.x = g.x - me.x; move.y = g.y - me.y; moving = 1; s_ng_own = h; s_ng_own_t = now; }      /* off the gallery by its hole into the tunnel: out of their sight at once */
+            else if (target && target->d < 7.0f && (target->los == 1 || target->d < 3.6f) && target->at.x < 413.0f && enemy_kind(target->obj) == EK_HUNTER) {      /* the bridge's Hunters came after him: up to them and round them. Standing 4.8 before one he took its cannon till dead, 8 of 10 (2026-12-29) */
+                V3 hd; if (!hunter_dance(me, mine, target, en, n_en, now, &hd)) { float hx = target->at.x - me.x, hy = target->at.y - me.y, z = now % 1600 < 800 ? 0.7f : -0.7f; hd.x = hx - hy * z; hd.y = hy + hx * z; } move.x = hd.x; move.y = hd.y; moving = 1; s_unstick_until = 0; s_stuck_t = now;
+            }
             else if (in) { moving = 0; move.x = move.y = 0; }
             else { V3 wp; if (ng_next(me, h, now, &wp) != 1) wp = h; move.x = wp.x - me.x; move.y = wp.y - me.y; moving = 1; s_ng_own = h; s_ng_own_t = now; }
-            s_unstick_until = 0; s_stuck_t = now; s_jump_until = 0; s_got_t = 0;
+            s_unstick_until = 0; s_stuck_t = now; s_jump_until = hj; s_got_t = 0;
         }
 corner_done: ;
     }
@@ -10280,10 +10670,20 @@ corner_done: ;
         if (now < s_board_until) hold_x = 1;
     }
     { V3 rt; static V3 rp; static DWORD rpt; int rk;
+      static int jb_good; static DWORD jb_y, jb_life;
+      if (s_solo && !in_vehicle && strstr(s_mem_map, "08b_")) {
+        uint32_t jw, jx, jo; int g1, g2; jw = current_weapon(mine, &jx); jo = 0; { int q; for (q = 0; q < 4 && !jo; q++) { uint32_t o = MEM32(mine + 0x218 + q * 4); if (o != NONE_IDX && o != jx) jo = object_ptr(o); } }
+#define JB_GOOD(w) ((w) && (sword_in(w) || ((strstr(tag_name(MEM32(w)), "carbine") || strstr(tag_name(MEM32(w)), "beam_rifle")) && weapon_rounds(w) >= 6)))
+        g1 = JB_GOOD(jw); g2 = JB_GOOD(jo); jb_good = g1;
+        if (jb_life != s_life_t) { jb_life = s_life_t; s_jb_arm = 0; }
+        if (g1 && g2) s_jb_arm = 1;
+      }
       if (s_solo && !in_vehicle && s_mode == BOT_LEAD && (rk = fore_run(me, now, &rt)) != 0) {
         move.x = (rt.x - me.x) * 2.0f; move.y = (rt.y - me.y) * 2.0f; moving = rk == 1 || dist2d(me, rt) > 0.4f; if (!moving) { move.x = move.y = 0; rp = me; rpt = now; s_jump_until = 0; } s_unstick_until = 0; s_stuck_t = now; s_cross_t = now; s_probe_off_until = now + 300;
         if (dist2d(rp, me) > 0.5f) { rp = me; rpt = now; } else if (now - rpt > 700) { rpt = now; s_jump_until = now + 150; }
         if (moving && (!target || target->d > 7.0f || target->los != 1)) { want_yaw = atan2f(move.y, move.x); want_pitch = 0; facing_set = 1; }
+        if (now - s_cut_shoot < 250) { target = NULL; want_yaw = atan2f(s_cut_at.y - me.y, s_cut_at.x - me.x); want_pitch = atan2f(s_cut_at.z - eye.z, dist2d(s_cut_at, me)); facing_set = 1; }
+        if (now - s_jb_x < 100) { s_jump_until = 0; rpt = now; if (jb_good) { if (now - jb_y > 1600) jb_y = s_switch_t = now; } else if (now - jb_y > 700) hold_x = 1; }      /* the blade on the platform */
       } }
     if (s_solo && !in_vehicle && now - s_plat_t < 500) {
         move.x = (s_plat_to.x - me.x) * 2.0f; move.y = (s_plat_to.y - me.y) * 2.0f; moving = dist2d(me, s_plat_to) > 0.2f; s_unstick_until = 0; s_jump_until = 0; s_stuck_t = now;
@@ -10313,7 +10713,7 @@ corner_done: ;
                 mx = ax * fy - ay * fx; my = ax * fx + ay * fy;
             }
         }
-        if (s_solo && target && ng_on() && now - s_cross_t > 400 && !s_vt_t && ng_near(me, 0.6f, 0.7f) >= 0) {      /* in a fight: no side-step over the rim of a pit, whatever the look down says */
+        if (s_solo && target && ng_on() && now - s_cross_t > 400 && !(s_hole_t && now - s_hole_t < 300) && !s_vt_t && ng_near(me, 0.6f, 0.7f) >= 0) {      /* in a fight: no side-step over the rim of a pit, whatever the look down says */
             float wx = my * fx + mx * fy, wy = my * fy - mx * fx, wl = sqrtf(wx * wx + wy * wy);
 #define PIT(dx, dy) (ng_near(v3(me.x + (dx) * 0.8f, me.y + (dy) * 0.8f, me.z - 1.0f), 0.45f, 2.9f) < 0 && ng_near(v3(me.x + (dx) * 1.5f, me.y + (dy) * 1.5f, me.z - 1.0f), 0.45f, 2.9f) < 0)
             int on_way = 0, ri;      /* along its own route on a run: that is floor (2026-12-26: stood 5 s at the foot of a ramp) */
@@ -10341,6 +10741,39 @@ corner_done: ;
                 }
             }
 #undef PIT
+        }
+        if (s_solo && ng_on() && !s_vt_t && (now - s_plug_t < 500 || (target && now - s_cross_t > 400 && now - s_key_t > 1000 && now >= s_unstick_until && ng_near(me, 0.6f, 0.7f) < 0))) {
+            /* in a fight on something no floor map knows (Sacred Icon's plugs, a car): rays tell where it ends, and not past that (2026-12-29: twice off a plug into its shaft) */
+            static DWORD look, ok_t, said;
+            float wx = my * fx + mx * fy, wy = my * fy - mx * fx; int q, k, have = 0;
+            if (now - look > 120) { look = now; s_kr_me = me; if (gt_run(key_rays)) ok_t = now; }
+            for (k = 0; k < 16; k++) have += s_kr_r[k] > 0;
+            if (now - ok_t < 400 && have >= 3 && wx * wx + wy * wy > 0.0025f) {
+                float want = atan2f(wy, wx), wl = sqrtf(wx * wx + wy * wy);
+                q = (int)floorf(want / 0.3926991f + 0.5f) & 15;
+                if (s_kr_r[q] < 1.0f) {
+                    for (k = 1; k < 7; k++) { int t = (q + ((k & 1) ? (k + 1) / 2 : -k / 2)) & 15; if (s_kr_r[t] > 1.0f) { q = t; break; } }
+                    if (k < 7) { wx = cosf(q * 0.3926991f) * wl; wy = sinf(q * 0.3926991f) * wl; } else wx = wy = 0;
+                    mx = wx * fy - wy * fx; my = wx * fx + wy * fy; s_jump_until = 0;
+                    if (now - said > 10000) { said = now; bot_log("[BOT] fight: the end of what it stands on at %.1f %.1f %.1f: not past it\n", me.x, me.y, me.z); }
+                }
+            }
+        }
+        /* Oracle's cable room: walkways round a pit on both sides, holes too narrow for the look above (it lets a step pass with floor at
+         * 1.5), and with no target nothing looked at all: 9 of 12 deaths were falls at good health (2026-12-28). Every step on foot needs
+         * floor at 0.55 and at 1.0, else the nearest way round that has it */
+        if (s_solo && ng_on() && s_ng_rim && g_h2_ng_bsp == 2 && strstr(s_mem_map, "04b_floodlab") && !s_vt_t && ng_near(me, 0.6f, 0.7f) >= 0) {
+            float wx = my * fx + mx * fy, wy = my * fy - mx * fx, wl = sqrtf(wx * wx + wy * wy);
+#define FLR(cx, cy) (ng_near(v3(me.x + (cx) * 0.55f, me.y + (cy) * 0.55f, me.z - 0.4f), 0.38f, 1.5f) >= 0 && ng_near(v3(me.x + (cx), me.y + (cy), me.z - 0.4f), 0.4f, 1.6f) >= 0)
+            if (wl > 0.05f && !FLR(wx / wl, wy / wl)) {
+                static DWORD bent; float a0 = atan2f(wy, wx), a1 = 0; int t, ok = 0;
+                for (t = 1; t <= 10 && !ok; t++) { a1 = a0 + ((t & 1) ? 0.4f : -0.4f) * ((t + 1) / 2); ok = FLR(cosf(a1), sinf(a1)); }
+                wx = ok ? cosf(a1) * wl : 0; wy = ok ? sinf(a1) * wl : 0;
+                mx = wx * fy - wy * fx; my = wx * fx + wy * fy; s_jump_until = 0;
+                if (now - bent > 5000) bot_log("[BOT] walkway: no floor ahead at %.1f %.1f %.1f: %s\n", me.x, me.y, me.z, ok ? "round it" : "standing");
+                bent = now;
+            }
+#undef FLR
         }
         if (s_solo && now - s_slow_t < 150) k *= 0.45f;
         s_out_stick[0] = stick(mx * k);
@@ -10396,6 +10829,7 @@ corner_done: ;
                     /* on the scanned floor's way: the drops on it are meant */
                     int brink = s_solo && deep && foes_end() && ng_on() && ng_near(v3(p.x, p.y, me.z - 1.0f), 0.45f, 2.2f) < 0;      /* nothing to land on for a long way down (Gravemind's prison) */
                     if (!drop_ok && s_route_used && now - s_ng_follow_t < 300 && !brink) drop_ok = 1;
+                    if (!drop_ok && s_solo && ng_on() && ng_near(v3(p.x, p.y, me.z + 1.2f), 0.7f, 0.9f) >= 0) drop_ok = 1;      /* a step up: the look down began inside it (Gravemind, the sunken floor under the shaft, 2026-12-29) */
                     if (!drop_ok && s_solo && !brink) {       /* floor on its own scan up to 3.2 below: a drop, not a hole */
                         int nn = ng_near(v3(p.x, p.y, me.z - 1.6f), 0.7f, 1.6f);
                         if (nn >= 0) drop_ok = 1;
@@ -10492,7 +10926,14 @@ corner_done: ;
                 static const char *what[4] = { "jumping forward", "jumping right", "jumping left", "backing up" };
                 /* a stuck spot it knows: first the move that got it out last time */
                 int learned = s_stuck_tries == 0 ? mem_escape(me) : -1;
-                int k = learned >= 0 ? learned : s_stuck_tries & 3;
+                static V3 rep_at; static DWORD rep_t; static int rep_n;      /* campaign: the same place again within a minute: what "worked" did not get it past (Gravemind, a sill before the Mausoleum: backed off 14 times in 2 min, over it with the first jump) */
+                int k;
+                if (s_solo && s_stuck_tries == 0) {
+                    if (now - rep_t < 60000 && dist3d(me, rep_at) < 2.0f) rep_n++; else { rep_n = 0; rep_at = me; }
+                    rep_t = now;
+                    if (rep_n & 1) learned = -1;
+                }
+                k = learned >= 0 ? learned : s_stuck_tries & 3;
                 if (s_solo && ng_on() && k != 3) {      /* nothing there to land on: no hop that way (off Metropolis' walkway, 2026-12-25) */
                     float hx = ahead[k] * cosf(yaw) + side[k] * sinf(yaw), hy = ahead[k] * sinf(yaw) - side[k] * cosf(yaw), hl = sqrtf(hx * hx + hy * hy);
                     if (ng_near(v3(me.x + hx / hl * 1.2f, me.y + hy / hl * 1.2f, me.z - 1.0f), 0.6f, 2.2f) < 0 ||
@@ -10510,6 +10951,7 @@ corner_done: ;
                 if (k != 3) s_jump_until = now + 250;
                 bot_log("[BOT] stuck at %.2f %.2f %.2f, %s%s\n", me.x, me.y, me.z, what[k], learned >= 0 ? " (what worked here before)" : "");
                 s_last_k = k; s_last_k_at = me;
+                if (s_solo && s_stuck_tries == 2) ng_draw(me, now);
                 if (s_stuck_tries == 2) {                       /* stuck for real (2nd try) */
                     s_run_stucks++; s_mem_stucks++; mem_spot(SPOT_STUCK, me);
                     if (s_route_used) nav_edge_fail(s_route_a, s_route_b);
@@ -10640,6 +11082,7 @@ corner_done: ;
                     if (s_solo && s_hurt_ms > 2000 && now >= s_solo_in) {
                         s_solo_in = now + 3000;
                         bot_log("[BOT] fight: 2 s of shots did nothing at %.1f: going nearer\n", target->d);
+                        if (!in_vehicle && target->d < 8.0f && fabsf(target->at.z - me.z) > 0.4f && ++s_lip_n >= 2) { s_lip_n = 0; s_lip_until = now + 4000; bot_log("[BOT] fight: they hit the edge between us: up to its level\n"); }
                     }
                     if (s_hurt_ms > (s_solo ? 8000u : 4000u)) {
                         if (in_vehicle && target->at.z - eye.z > 2.0f && atan2f(target->at.z - eye.z, dist2d(target->at, eye)) > 0.6f) {
@@ -10660,8 +11103,12 @@ corner_done: ;
         if (s_newf && !in_vehicle && s_cur_wk >= 0 && now % 200 >= 100) {      /* one shot a pull: let go in between (held, 24 shots a minute) */
             const char *k = s_wk[s_cur_wk].key;
             if (!strcmp(k, "magnum") || !strcmp(k, "plasma_pistol") || !strcmp(k, "covenant_carbine") || !strcmp(k, "sniper_rifle") || !strcmp(k, "beam_rifle") ||
-                !strcmp(k, "battle_rifle") || !strcmp(k, "brute_shot"))
+                !strcmp(k, "battle_rifle") || !strcmp(k, "brute_shot") || (s_solo && !strcmp(k, "shotgun")) /* held: 29 a minute, with gaps 39 (223 shots, 2026-12-28) */)
                 s_out_analog &= ~0x80;
+        }
+        if (s_solo && now - s_aboard_t < 1500) {      /* the duels on the Scarab, closely */
+            static DWORD dt; uint32_t di, dw = current_weapon(mine, &di);
+            if (now - dt > 300) { dt = now; bot_log("[BOT] duel: %.1f away, its shield %.2f body %.2f, mine %.2f %.2f, off %.2f %.2f, %d in it, trigger %d, sight %d\n", target->d, MEMF(target->obj + 0xF0), MEMF(target->obj + 0xEC), MEMF(mine + 0xF0), MEMF(mine + 0xEC), yerr, perr, dw ? (int16_t)MEM16(dw + 0x22C) : -1, (s_out_analog & 0x80) != 0, target->los); }
         }
         if (s_newm && !in_vehicle && s_cur_wk >= 0 && !strcmp(s_wk[s_cur_wk].key, "shotgun")) {      /* empty: four shells in before the next shot (held, it went shell by shell), unless one is upon it */
             static int fill; uint32_t gi, gw = current_weapon(mine, &gi);
@@ -10687,7 +11134,9 @@ corner_done: ;
             if (target->d < 1.05f && fabsf(yerr) < 0.35f)
 #endif
             if (s_newf && sword_in(current_weapon(mine, &swi)) && (fabsf(yerr) > 0.2f || target->los != 1 || flood_bomb(target->obj))) nofire = 1;      /* the lunge goes where it looks */
+            else if (DRY_RUN && now - s_dry_run < 7600) ;      /* a blow ends the camouflage */
             else if (fight_melee(mine, target, &nofire, now)) s_melee_press = now;
+            if (NEEDLES && target->los == 1 && target->d < 1.9f && !s_push_t) nofire = 1;
             if (nofire) s_out_analog &= ~0x80;
         }
     }
@@ -10724,13 +11173,37 @@ corner_done: ;
                 int k;
                 for (k = 0; k < 4; k++) { uint32_t o = MEM32(mine + 0x218 + k * 4), oo; if (o != NONE_IDX && o != widx && (oo = object_ptr(o)) && strstr(tag_name(MEM32(oo)), "carbine") && weapon_rounds(oo) + (int16_t)MEM16(oo + 0x22C) > 0) { s_switch_t = now; s_solo_swap = now + 60000; break; } }
             }
-            if (s_solo && target && s_maus_in && now - s_maus_in < 1500 && target->d > 6.0f && kind_has(mine, "flak_cannon")) {      /* rods while they are out there */
+            if (s_solo && target && ((s_maus_in && now - s_maus_in < 1500) || (target->los == 1 && target->d < 25.0f && (bridge_rods(me) || hangar_done(me, now)))) && target->d > (s_maus_in ? 6.0f : 4.0f) && kind_has(mine, "flak_cannon")) {      /* rods while they are out there */
                 int inh = strstr(tag_name(MEM32(w)), "flak_cannon") != NULL;
                 if (inh ? weapon_rounds(w) + (int16_t)MEM16(w + 0x22C) > 0 : 1) {
                     if (!inh && now - s_switch_t > 1500) { s_switch_t = now; bot_log("[BOT] weapons: the fuel rod gun out, %.1f away\n", target->d); }
                     s_solo_swap = now + 1500; s_maus_rod = inh;
                 }
             }
+            if (s_solo && s_oth_wk >= 0 && s_cur_wk >= 0 && !in_vehicle && !(s_pick_want && s_pick_idx != NONE_IDX) && (now - s_deck_t < 1500 || now - s_aboard_t < 1500)) {      /* the Scarab: the rifle from the platform, the shotgun aboard (a minute of shotgun at 9 away: none of six, 2026-12-28) */
+                int up = now - s_deck_t < 1500 && !(target && target->d < 4.0f) && !(s_wk[s_cur_wk].band == 2 && weapon_rounds(w) + (int16_t)MEM16(w + 0x22C) <= 0), so = !strcmp(s_wk[s_oth_wk].key, "shotgun"), sc = !strcmp(s_wk[s_cur_wk].key, "shotgun");
+                if ((so && s_wk[s_cur_wk].band == 2) || (sc && s_wk[s_oth_wk].band == 2)) {
+                    uint32_t oo = NONE_IDX; int k;
+                    for (k = 0; k < 4; k++) { uint32_t o = MEM32(mine + 0x218 + k * 4); if (o != NONE_IDX && o != widx) { oo = object_ptr(o); break; } }
+                    if (oo && oo != NONE_IDX && weapon_rounds(oo) + (int16_t)MEM16(oo + 0x22C) > 0) {
+                        if ((up ? sc : so) && now - s_switch_t > 1200) { s_switch_t = now; bot_log("[BOT] weapons: the %s: %s\n", wk_name(s_oth_wk), up ? "from the platform" : "aboard"); }
+                        s_solo_swap = now + 1200;
+                    }
+                }
+            }
+            if (s_solo && now - s_deck_t < 1500 && s_pick_want && s_pick_idx != NONE_IDX && now - s_pick_t < 15000 && s_oth_wk >= 0) {      /* the shotgun there: the rockets are what goes for it, not the rifle (2026-12-28) */
+                uint32_t po = object_ptr(s_pick_idx);
+                if (po && strstr(tag_name(MEM32(po)), "shotgun")) {
+                    if (BLASTS(s_oth_wk) && now - s_switch_t > 1200) s_switch_t = now;
+                    s_solo_swap = now + 1200;
+                }
+            }
+            if (s_solo && now - s_deck_t < 1500 && !(s_pick_want && s_pick_idx != NONE_IDX) && strstr(tag_name(MEM32(w)), "rocket_launcher")) {      /* over the Scarab's deck: a grate he sees through but no rocket passes: his own killed him 14 times (2026-12-28) */
+                int k, some = 0;
+                for (k = 0; k < 4; k++) { uint32_t o = MEM32(mine + 0x218 + k * 4), oo; if (o != NONE_IDX && o != widx && (oo = object_ptr(o)) && weapon_rounds(oo) + (int16_t)MEM16(oo + 0x22C) > 0) some = 1; }
+                if (some && now - s_switch_t > 1200) { s_switch_t = now; bot_log("[BOT] weapons: the rocket launcher away: a grate under him\n"); }
+                if (some) s_solo_swap = now + 1200;
+            } else if (s_solo && now - s_deck_t < 1500 && s_oth_wk >= 0 && BLASTS(s_oth_wk) && weapon_rounds(w) + (int16_t)MEM16(w + 0x22C) > 0) s_solo_swap = now + 1200;
             if (s_solo && target && now - s_switch_t > 1500 && now >= s_solo_swap) {      /* the sword: out when an Elite is near, away when they are all far */
                 int k, have = 0, inhand = sword_in(w), ek = enemy_kind(target->obj);
                 for (k = 0; k < 4; k++) {
@@ -10809,7 +11282,12 @@ corner_done: ;
         }
     }
     if (s_melee_press && now - s_melee_press < 130) s_out_analog = s_lunge_t && s_melee_press - s_lunge_t < 50 ? (uint8_t)((s_out_analog | 0x80) & ~2) : (uint8_t)((s_out_analog | 2) & ~0x80);
-    if (s_newf && target && target->d < 4.0f && !in_vehicle && BLASTS(s_cur_wk)) s_out_analog &= ~0x80u;
+    if (s_solo && !in_vehicle && BLASTS(s_cur_wk)) {      /* something solid right in front of the muzzle: its own rocket (Sacred Icon's hill, 2026-12-29: one Flood left, dead the moment it fired) */
+        V3 e8 = v3(eye.x, eye.y, eye.z - 0.15f), t8 = v3(eye.x + cosf(yaw) * cosf(pitch) * 4.5f, eye.y + sinf(yaw) * cosf(pitch) * 4.5f, eye.z - 0.15f + sinf(pitch) * 4.5f);
+        int r = rk_front(e8, t8, now);      /* asked all the time with such a gun in hand, so the answer is there when it is to fire */
+        if (r <= 0 && (s_out_analog & 0x80)) { static DWORD said; s_out_analog &= ~0x80u; if (now - said > 3000) { said = now; if (!r) bot_log("[BOT] rocket held: something solid %.1f in front\n", s_rk_d); else bot_log("[BOT] rocket held: no answer yet on what is in front\n"); } }
+    }
+    if (s_newf && target && target->d < 4.0f && !in_vehicle && BLASTS(s_cur_wk)) s_out_analog &= ~0x80u; if (s_solo && now - s_deck_t < 1500 && !in_vehicle && BLASTS(s_cur_wk)) s_out_analog &= ~0x80u;
     if (s_solo && target && target->d > 9.0f && me.x > 406.0f && me.x < 414.5f && me.y < -167.0f && me.y > -177.0f && now - s_maus_hunt > 300 && strstr(s_mem_map, "07a_")) s_out_analog &= ~0xC0u;      /* behind its entrance's corner likewise */
     if (s_solo && target && target->d > 6.5f && me.x > 415.0f && me.x < 430.0f && me.y < -179.0f && me.z < -8.6f && strstr(s_mem_map, "07a_")) s_out_analog &= ~0xC0u;      /* in the Mausoleum's tunnel: the two sides out there kill each other; rounds for those that come in */
     if (s_solo && in_vehicle && s_fly_on == 1 && fly_stay()) s_out_analog &= (uint8_t)~0x80u;      /* no shooting on the way */
@@ -10839,10 +11317,15 @@ corner_done: ;
         if (s_push_t && s_fly_k < 0) for (li = 0; li < 8; li++) if (s_lesson[li].n >= 3 && dist3d(s_lesson[li].at, s_push_at) < dist3d(me, s_push_at) - 1.0f) { if (dist3d(s_lesson[li].at, me) < 7.0f) at_it = 1; else ahead = 1; }
         { static DWORD cl; if (cl != s_life_t) { cl = s_life_t; camo_t = 0; } }      /* a new life has it full again */
         s_camo_last = camo_t;
-        if (s_walk_out && !s_retreat) { if (now - camo_t > 15000 && yard_wave(me)) { camo_t = camo_p = s_camo_run = now; bot_log("[BOT] camouflage on: past the last wave\n"); } }
+        if (DRY_RUN) {      /* it lasts some 5 s: not from the start, where they are behind him, but past those ahead; and again as soon as it has filled up */
+            if (now - s_dry_run > 2600 && (!camo_t || now - camo_t > 9500) && now - camo_p > 700) {
+                if (!camo_t || now - camo_t > 16000) camo_t = s_camo_run = now;
+                camo_p = now; bot_log("[BOT] camouflage on: %.1f s into the run\n", (now - s_dry_run) / 1000.0f);
+            }
+        } else if (s_walk_out && !s_retreat) { if (now - camo_t > 15000 && yard_wave(me)) { camo_t = camo_p = s_camo_run = now; bot_log("[BOT] camouflage on: past the last wave\n"); } }
         else if (now - camo_t > 15000 && s_rush_t && now - s_rush_t < 500) { camo_t = camo_p = s_camo_run = now; bot_log("[BOT] camouflage on: at one of them\n"); }
         else if (now - camo_t > 15000 && at_it) { camo_t = camo_p = s_camo_run = now; bot_log("[BOT] camouflage on: past the place that kills me\n"); }
-        else if (!(ahead && !s_retreat) && now - camo_t > 15000 && n_en && ((s_retreat && MEMF(mine + 0xF0) < 0.4f) || (s_push_t && (!target || s_fly_k >= 0)) || (s_lesson_n >= 3 && n_en >= 3 && now - s_life_t < 2500 && !s_arm_first))) { camo_t = camo_p = now; if (now - s_life_t < 2500) s_camo_run = now; bot_log("[BOT] camouflage on\n"); }
+        else if (!(ahead && !s_retreat) && now - camo_t > 15000 && n_en && now - s_life_t > 300 && ((s_retreat && MEMF(mine + 0xF0) < 0.4f) || (s_push_t && (!target || s_fly_k >= 0)) || (s_lesson_n >= 3 && n_en >= 3 && now - s_life_t < 2500 && !s_arm_first))) { camo_t = camo_p = now; if (now - s_life_t < 2500) s_camo_run = now; bot_log("[BOT] camouflage on\n"); }
         if (now - camo_p < 130) s_out_analog |= 0x20;       /* White */
         if (s_run_t && now - s_run_t < 300 && camo_t && now - camo_t < 5000) s_out_analog &= (uint8_t)~(0x80 | 0x40 | 2);      /* unseen as long as it does nothing */
         if (camo_t && now - camo_t < 4500 && (s_retreat || (now - s_camo_run < 4500 && !(target && target->d < (sword_has(mine) ? 3.0f : 1.8f))))) if (!(s_melee_press && now - s_melee_press < 130)) s_out_analog &= ~0x80;    /* a shot would end it */
