@@ -4,7 +4,8 @@
 #
 # Android does not install an APK over one that was signed with another key, such as the release's, and removing that one
 # removes its game files and saves. H2_APP_ID=<id> (say org.halo2recomp.bots) makes an app of its own instead, which goes
-# beside it with a folder and a setup of its own; H2_APP_NAME is what it is called (else "Halo 2").
+# beside it with a folder and a setup of its own; H2_APP_NAME is what it is called (else "Halo 2"). H2_APP_VERSION is its version's
+# name (else the release's): Report a problem has it, so a report says which build it is from.
 set -e
 SDK=${ANDROID_SDK:-/opt/android-sdk}
 BT=$SDK/build-tools/34.0.0
@@ -34,7 +35,7 @@ if [ -n "$H2_APP_ID" ]; then
 fi
 $AAPT2 compile --dir $RES -o $O/res.zip
 # H2_DEBUGGABLE=1: a test build (run-as, profilers); a release never is
-$AAPT2 link ${H2_DEBUGGABLE:+--debug-mode} ${H2_APP_ID:+--rename-manifest-package $H2_APP_ID} -I $JAR --manifest $MAN -o $O/base.apk --java $O/gen $O/res.zip --auto-add-overlay
+$AAPT2 link ${H2_DEBUGGABLE:+--debug-mode} ${H2_APP_ID:+--rename-manifest-package $H2_APP_ID} ${H2_APP_VERSION:+--replace-version --version-name "$H2_APP_VERSION"} -I $JAR --manifest $MAN -o $O/base.apk --java $O/gen $O/res.zip --auto-add-overlay
 # the JDK's own java.* (lambdas need its LambdaMetafactory), android.* from the platform jar; d8 desugars
 javac -nowarn --release 11 -cp $JAR -d $O/classes \
     $(find $SDL/android-project/app/src/main/java -name '*.java') $(find $APP/java $O/gen -name '*.java') 2> $O/javac.log \
