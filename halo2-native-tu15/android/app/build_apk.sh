@@ -1,36 +1,56 @@
 #!/bin/bash
 # build_apk.sh: the app's APK without Gradle (WSL): SDL2's Java + MainActivity, libmain.so from the CMake build
-# (android/CMakeLists.txt with -DH2_APP=ON), signed with a local debug key. Output: /root/h2a/apk/halo2.apk
+# (android/CMakeLists.txt with -DH2_APP=ON), signed with a local debug key. Output: /root/h2a/apk/halo2.apk (APK_OUT: the folder)
+#
+# Android does not install an APK over one that was signed with another key, such as the release's, and removing that one
+# removes its game files and saves. H2_APP_ID=<id> (say org.halo2recomp.bots) makes an app of its own instead, which goes
+# beside it with a folder and a setup of its own; H2_APP_NAME is what it is called (else "Halo 2").
 set -e
 SDK=${ANDROID_SDK:-/opt/android-sdk}
 BT=$SDK/build-tools/34.0.0
-JAR=$SDK/platforms/android-34/android.jar
+JAR=${ANDROID_JAR:-$SDK/platforms/android-34/android.jar}
 SDL=${SDL_SRC:-/root/h2a/SDL2-2.30.9}
 APP=$(cd "$(dirname "$0")" && pwd)
 LIB=${LIBMAIN:-/root/h2a/build/libmain.so}
-O=/root/h2a/apk
-NDKBIN=/opt/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin
+O=${APK_OUT:-/root/h2a/apk}
+KEY=${APK_KEY:-/root/h2a/debug.keystore}
+NDKBIN=${NDKBIN:-/opt/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin}
+# the tools, where they are elsewhere
+AAPT2=${AAPT2:-$BT/aapt2}
+D8=${D8:-$BT/d8}
+ZIPALIGN=${ZIPALIGN:-$BT/zipalign}
+APKSIGNER=${APKSIGNER:-$BT/apksigner}
 if [ "$H2_NO_PUBLIC_SERVERS" != 1 ] && grep -qa "h2: built without the public servers" $LIB; then
     echo "$LIB has no public server list (private/h2_public_servers_private.h was missing when it was built)."
     echo "H2_NO_PUBLIC_SERVERS=1 packages it all the same."; exit 1
 fi
 rm -rf $O/halo2.apk $O/stage $O/classes $O/gen; mkdir -p $O/stage/lib/arm64-v8a $O/classes $O/gen
 
-$BT/aapt2 compile --dir $APP/res -o $O/res.zip
+RES=$APP/res; MAN=$APP/AndroidManifest.xml
+if [ -n "$H2_APP_ID" ]; then
+    rm -rf $O/res $O/AndroidManifest.xml; cp -r $RES $O/res; RES=$O/res; MAN=$O/AndroidManifest.xml
+    sed "s/android:label=\"Halo 2\"/android:label=\"${H2_APP_NAME:-Halo 2}\"/" $APP/AndroidManifest.xml > $MAN
+    sed -i "s/android:targetPackage=\"org.halo2recomp.game\"/android:targetPackage=\"$H2_APP_ID\"/" $RES/xml/shortcuts.xml
+fi
+$AAPT2 compile --dir $RES -o $O/res.zip
 # H2_DEBUGGABLE=1: a test build (run-as, profilers); a release never is
-$BT/aapt2 link ${H2_DEBUGGABLE:+--debug-mode} -I $JAR --manifest $APP/AndroidManifest.xml -o $O/base.apk --java $O/gen $O/res.zip --auto-add-overlay
+$AAPT2 link ${H2_DEBUGGABLE:+--debug-mode} ${H2_APP_ID:+--rename-manifest-package $H2_APP_ID} -I $JAR --manifest $MAN -o $O/base.apk --java $O/gen $O/res.zip --auto-add-overlay
 # the JDK's own java.* (lambdas need its LambdaMetafactory), android.* from the platform jar; d8 desugars
 javac -nowarn --release 11 -cp $JAR -d $O/classes \
     $(find $SDL/android-project/app/src/main/java -name '*.java') $(find $APP/java $O/gen -name '*.java') 2> $O/javac.log \
     || { grep -v "^Note:" $O/javac.log; exit 1; }
-$BT/d8 --release --min-api 30 --lib $JAR --output $O/stage $(find $O/classes -name '*.class')
+$D8 --release --min-api 30 --lib $JAR --output $O/stage $(find $O/classes -name '*.class')
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libmain.so $LIB
 # the first-run setup's importers (SetupActivity, app_setup.c), built beside libmain.so
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libh2setup.so $(dirname $LIB)/libh2setup.so
 # the program of the extra bots' copies of the game (bot_copy.c)
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libh2copy.so $(dirname $LIB)/libh2copy.so
-# Content Download (DownloadActivity)
-$NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libdownloader.so $(dirname $LIB)/libdownloader.so
+# Content Download (DownloadActivity); a build without the disc's Downloader.xbe has none
+if [ -f $(dirname $LIB)/libdownloader.so ]; then
+    $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libdownloader.so $(dirname $LIB)/libdownloader.so
+else
+    echo "no libdownloader.so: Content Download will not open in this app"
+fi
 
 python3 - "$O" "$APP/build_apk.sh" <<'PY'
 import sys, zipfile, shutil, os
@@ -41,7 +61,8 @@ with zipfile.ZipFile(f"{o}/unsigned.apk", "a", zipfile.ZIP_DEFLATED) as z:
     z.write(f"{o}/stage/lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libmain.so")
     z.write(f"{o}/stage/lib/arm64-v8a/libh2setup.so", "lib/arm64-v8a/libh2setup.so")
     z.write(f"{o}/stage/lib/arm64-v8a/libh2copy.so", "lib/arm64-v8a/libh2copy.so")
-    z.write(f"{o}/stage/lib/arm64-v8a/libdownloader.so", "lib/arm64-v8a/libdownloader.so")
+    if os.path.exists(f"{o}/stage/lib/arm64-v8a/libdownloader.so"):
+        z.write(f"{o}/stage/lib/arm64-v8a/libdownloader.so", "lib/arm64-v8a/libdownloader.so")
     # the starter list of combiner shaders the app builds at launch (copied beside the game files, app_android.c)
     # Android's own list (android/shader_keys_android.bin, recorded on Android: its keys carry the reversed depth
     # and the no-geometry-shader lighting bits, which the Windows list's do not), else the Windows one
@@ -78,9 +99,9 @@ with zipfile.ZipFile(f"{o}/unsigned.apk", "a", zipfile.ZIP_DEFLATED) as z:
     if os.path.exists(pipes):
         z.write(pipes, "assets/apk_vk_pipes_pack.bin")
 PY
-$BT/zipalign -p -f 4 $O/unsigned.apk $O/aligned.apk
-[ -f /root/h2a/debug.keystore ] || keytool -genkeypair -keystore /root/h2a/debug.keystore -storepass android \
+$ZIPALIGN -p -f 4 $O/unsigned.apk $O/aligned.apk
+[ -f $KEY ] || keytool -genkeypair -keystore $KEY -storepass android \
     -keypass android -alias h2debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Halo 2 Recomp debug" >/dev/null 2>&1
-$BT/apksigner sign --ks /root/h2a/debug.keystore --ks-pass pass:android --ks-key-alias h2debug \
+$APKSIGNER sign --ks $KEY --ks-pass pass:android --ks-key-alias h2debug \
     --out $O/halo2.apk $O/aligned.apk
 ls -la $O/halo2.apk
