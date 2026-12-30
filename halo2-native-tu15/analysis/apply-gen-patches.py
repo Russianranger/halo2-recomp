@@ -1602,3 +1602,45 @@ else:
     if body.count("ecx = ecx | 0x80000000u;") != 1: sys.exit(f"{p.name}: patch 69: anchor not found")
     p.write_text(s[:a] + body.replace("ecx = ecx | 0x80000000u;", "ecx = ecx | 0x80080000u;   /* patch 69 */") + s[b:], encoding="utf-8")
     print(f"{p.name}: patched (patch 69)")
+
+# 70. The bots on this PC are nobody's split screen (src/h2_bot_local.c; a player, 2026-12-29: their shots, pickups and
+#     respawn beeps played as the player's own, and leaving System Link signed the player out and left the bots on the
+#     screen). Each function runs between two hooks, or one: they need nothing of the function but what it is called with, so
+#     its body stays as lifted, under the name sub_XXXXXXXX_game. A function the lifter did not make one definition of is
+#     said and left alone: the game then works there as it did.
+def around(va, before, after, what):
+    name = f"sub_{va:08X}"
+    head = f"void {name}(void)\n{{\n"
+    hits = []
+    for p in gen.glob("recomp_*.c"):
+        s = p.read_text(encoding="utf-8")
+        if f"void {name}_game(void)\n{{\n" in s: print(f"{p.name}: already patched ({name}_game)"); return
+        if head in s: hits.append(p)
+    if len(hits) != 1:
+        print(f"WARNING: {name}: {len(hits)} definitions found, so without patch 70 there ({what})"); return
+    hooks = [h for h in (before, after) if h]
+    patch(hits[0], head,
+          f"void {name}_game(void);\nvoid {name}(void)   /* {what} (hand hook: patch 70, src/h2_bot_local.c) */\n{{\n"
+          + "".join(f"    extern void {h}(void);\n" for h in hooks)
+          + (f"    {before}();\n" if before else "") + f"    {name}_game();\n" + (f"    {after}();\n" if after else "")
+          + f"}}\nvoid {name}_game(void)\n{{\n", f"void {name}_game(void)")
+
+around(0x00129F10, None, "h2_bots_ears", "where each local player's ears are")
+_USERS = ("h2_bots_users_hide", "h2_bots_users_show")
+around(0x001902E0, *_USERS, "a sound of the listener's own body has no direction")
+around(0x0013BCCD, *_USERS, "the HUD's tick: shield alarm, empty gun")
+around(0x00249B20, *_USERS, "the warnings for a flag and a bomb")
+_RECORDS = ("h2_bots_records_hide", "h2_bots_records_show")
+around(0x001A79A0, *_RECORDS, "a match's events: respawn beeps, announcer")
+around(0x000CF080, *_RECORDS, "picking up a grenade")
+around(0x001549D0, *_RECORDS, "picking up a power-up")
+around(0x000AA010, *_RECORDS, "pickups in a game another PC hosts")
+around(0x00104D30, "h2_bots_ammo", None, "picking up ammunition")
+around(0x00156840, "h2_bots_hit", "h2_bots_hit_end", "a local player is hit")
+around(0x00258DB2, "h2_bots_profile_event", "h2_bots_left", "Choose Profile's events")
+around(0x00256E2C, "h2_bots_lobby_event", "h2_bots_left", "the lobby's events")
+around(0x0023967E, "h2_bots_quit", "h2_bots_left", "Quit in a match")
+around(0x0019270E, None, "h2_bots_count", "how many players are signed in here")
+around(0x00192737, None, "h2_bots_count", "the same without guests")
+around(0x0019475B, None, "h2_bots_count", "how many of the party's players are here")
+around(0x00194722, None, "h2_bots_machines", "how many PCs are in the party")

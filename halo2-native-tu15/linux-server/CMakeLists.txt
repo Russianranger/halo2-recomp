@@ -68,6 +68,7 @@ set(H2_SERVER_SOURCES
     ${H2_ROOT}/src/h2_bot_p2.c
     ${H2_ROOT}/src/h2_bot_p3.c
     ${H2_ROOT}/src/h2_bot_p4.c
+    ${H2_ROOT}/src/h2_bot_local.c
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_account.c
     ${H2_ROOT}/src/h2_content.c

@@ -454,6 +454,8 @@ every map including the Map Pack), local or over System Link.
 - On the **Choose Profile** screen press **Y** to add a bot and **X** to remove one. They join the
   lobby like players and play the match. An Xbox has four places, so three bots fit beside you;
   more of them play from the background, below.
+- **B** on that screen takes the bots out with you (after 1.2.8), and what is done to them, or by them, you
+  hear from where they are, as with any other player: their respawn beeps, pickups and shield alarms are not yours.
 - Bots play fair: they know only what a player could, by sight, the motion tracker, sound,
   their own memory of the map and the scoreboard. They do not see through walls.
 - They learn as they play and keep it in `data\bot_memory` (one file per map): routes and

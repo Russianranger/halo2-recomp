@@ -129,6 +129,7 @@ set(H2_SERVER_SOURCES
     ${H2_ROOT}/src/h2_bot_p2.c
     ${H2_ROOT}/src/h2_bot_p3.c
     ${H2_ROOT}/src/h2_bot_p4.c
+    ${H2_ROOT}/src/h2_bot_local.c
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_taps.c
     ${H2_ROOT}/src/h2_pace.c
@@ -262,7 +263,7 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
         set_source_files_properties(${H2_DOWNLOADER_DIR}/gen/recomp_dispatch.c PROPERTIES COMPILE_OPTIONS "-URECOMP_GENERATED_CODE")
         target_compile_definitions(h2_dl_gen PRIVATE RECOMP_GENERATED_CODE)     # before the header above, not after it
         get_target_property(_dl main SOURCES)
-        list(FILTER _dl EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_server|h2_taps|h2_pace)\\.c$")
+        list(FILTER _dl EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_bot_local|h2_server|h2_taps|h2_pace)\\.c$")
         list(FILTER _dl EXCLUDE REGEX "TARGET_OBJECTS:h2_gen>")
         add_library(downloader SHARED ${_dl} ${H2_ROOT}/src/downloader/manual.c ${H2_ROOT}/linux-game/downloader_stubs.c
             $<TARGET_OBJECTS:h2_dl_gen>)

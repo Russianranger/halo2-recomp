@@ -99,6 +99,7 @@ set(H2_GAME_SOURCES
     ${H2_ROOT}/src/h2_bot_p2.c
     ${H2_ROOT}/src/h2_bot_p3.c
     ${H2_ROOT}/src/h2_bot_p4.c
+    ${H2_ROOT}/src/h2_bot_local.c
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_taps.c
     ${H2_ROOT}/src/h2_pace.c
@@ -185,7 +186,7 @@ if(H2_DL_GEN)
     set_source_files_properties(${H2_DOWNLOADER_DIR}/gen/recomp_dispatch.c PROPERTIES COMPILE_OPTIONS "-URECOMP_GENERATED_CODE")
     target_compile_definitions(h2_dl_gen PRIVATE RECOMP_GENERATED_CODE)     # before the header above, not after it
     set(H2_DL_SOURCES ${H2_GAME_SOURCES})
-    list(FILTER H2_DL_SOURCES EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_server|h2_taps|h2_pace)\\.c$")
+    list(FILTER H2_DL_SOURCES EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_bot_local|h2_server|h2_taps|h2_pace)\\.c$")
     add_executable(halo2_downloader ${H2_DL_SOURCES} ${H2_ROOT}/src/downloader/manual.c ${CMAKE_CURRENT_SOURCE_DIR}/downloader_stubs.c
         ${H2_COREMATH_OBJECTS} $<TARGET_OBJECTS:h2_dl_gen> $<TARGET_OBJECTS:h2_vk> $<TARGET_OBJECTS:h2_vk_hlsl>)
     h2_embed(halo2_downloader ${H2_ROOT})

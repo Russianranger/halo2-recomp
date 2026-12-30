@@ -322,15 +322,15 @@ static V3 v3_at(uint32_t a) { V3 v; v.x = memf(a); v.y = memf(a + 4); v.z = memf
 static uint32_t remote_player(void);
 #define MY_PLAYER(g) ((void)(g), remote_player())
 #else
-#define MY_PLAYER(g) ((g) ? MEM32((g) + 0xC + BOT_PAD * 4) : NONE_IDX)      /* local user BOT_PAD */
+uint32_t h2_local_player(int user);      /* h2_bot_local.c: the table, also while the game thread has the bots taken out of it */
+#define MY_PLAYER(g) ((void)(g), h2_local_player(BOT_PAD))       /* local user BOT_PAD */
 static uint32_t cam_addr(void)
 {
 #if BOT_PAD > 0
-    uint32_t g = MEM32(0x4F54F0), k = 0;
+    uint32_t k = 0;
     int u;
-    if (g)
-        for (u = 0; u < BOT_PAD; u++)
-            if (MEM32(g + 0xC + u * 4) != NONE_IDX) k++;
+    for (u = 0; u < BOT_PAD; u++)
+        if (h2_local_player(u) != NONE_IDX) k++;
     return 0x48BA34u + k * 0x118u;
 #else
     return 0x48BA34u;
@@ -11710,11 +11710,24 @@ void h2_bot_add_cancel(void)
 {
     int p;
     if (s_add_pad >= 0 || s_add_queue > 0)
-        bot_log("[BOT] add bot: the server stopped waiting: player %d's add cancelled, %d queued dropped\n", s_add_pad + 1, s_add_queue);
+        bot_log("[BOT] add bot: called off: player %d's add cancelled, %d queued dropped\n", s_add_pad + 1, s_add_queue);
     s_add_pad = -1; s_add_queue = 0;
     AcquireSRWLockExclusive(&s_press_lock);
     for (p = 0; p < 4; p++) s_press_n[p] = 0;
     ReleaseSRWLockExclusive(&s_press_lock);
+}
+/* player 1 leaves the menus or the match they are all in (h2_bot_local.c signed the bots out): their files go, so that each
+ * controller is free within a second, and a bot still on its way in is called off */
+void h2_bot_all_out(void)
+{
+    char p[MAX_PATH], nm[16];
+    int k;
+    h2_bot_add_cancel();
+    for (k = 2; k <= 4; k++) {
+        snprintf(nm, sizeof nm, "bot%d.txt", k);
+        bot_path(p, sizeof p, nm);
+        DeleteFileA(p);
+    }
 }
 #ifdef _WIN32
 /* This console has four places. Once they are taken, or spoken for by the bots on their way in, Y asks for an extra bot, one
