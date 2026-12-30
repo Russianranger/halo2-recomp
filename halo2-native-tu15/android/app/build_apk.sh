@@ -27,6 +27,8 @@ $BT/d8 --release --min-api 30 --lib $JAR --output $O/stage $(find $O/classes -na
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libmain.so $LIB
 # the first-run setup's importers (SetupActivity, app_setup.c), built beside libmain.so
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libh2setup.so $(dirname $LIB)/libh2setup.so
+# the program of the extra bots' copies of the game (bot_copy.c)
+$NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libh2copy.so $(dirname $LIB)/libh2copy.so
 # Content Download (DownloadActivity)
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libdownloader.so $(dirname $LIB)/libdownloader.so
 
@@ -38,6 +40,7 @@ with zipfile.ZipFile(f"{o}/unsigned.apk", "a", zipfile.ZIP_DEFLATED) as z:
     z.write(f"{o}/stage/classes.dex", "classes.dex")
     z.write(f"{o}/stage/lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libmain.so")
     z.write(f"{o}/stage/lib/arm64-v8a/libh2setup.so", "lib/arm64-v8a/libh2setup.so")
+    z.write(f"{o}/stage/lib/arm64-v8a/libh2copy.so", "lib/arm64-v8a/libh2copy.so")
     z.write(f"{o}/stage/lib/arm64-v8a/libdownloader.so", "lib/arm64-v8a/libdownloader.so")
     # the starter list of combiner shaders the app builds at launch (copied beside the game files, app_android.c)
     # Android's own list (android/shader_keys_android.bin, recorded on Android: its keys carry the reversed depth

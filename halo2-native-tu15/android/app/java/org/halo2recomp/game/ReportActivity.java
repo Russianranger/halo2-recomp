@@ -36,7 +36,7 @@ import java.util.zip.ZipOutputStream;
 
 /* Report a problem (the menu's Game page, and a long press on the app's icon: a game that does not start has no menu).
  * One ZIP in the phone's Downloads, after the desktop's (native/config/config.c): the newest 3 game logs, the start log's
- * end, why Android says the app ended (with its crash traces), the settings, and what device this is. Addresses are
+ * end, those of the extra bots' copies of the game, why Android says the app ended (with its crash traces), the settings, and what device this is. Addresses are
  * masked in the logs and left out of the settings; saves and the Xbox Live identity are never read. Nothing is sent from
  * here: the player shares the file, or attaches it to the GitHub page that opens.
  * Runs in a process of its own (AndroidManifest.xml ":report"), so it works when the game cannot start. */
@@ -193,13 +193,25 @@ public class ReportActivity extends DiscActivity {
             exits(z);
             if (install == null) return;
             settings(z, new File(install, "settings.txt"));
-            File[] l = new File(install, "data/logs").listFiles((d, n) -> n.startsWith("halo2-") && n.endsWith(".log"));
-            if (l != null) {
-                Arrays.sort(l, Collections.reverseOrder());     /* the names are dates */
-                for (int i = 0; i < l.length && i < logs; i++) log(z, l[i], 0);
+            File[] l = logs(new File(install, "data/logs"));
+            for (int i = 0; i < l.length && i < logs; i++) log(z, l[i], 0, l[i].getName());
+            log(z, new File(install, "app_start.log"), TAIL, "app_start.log");  /* what came before the log, or a start that never got there */
+            for (int n = 1; n <= 3; n++) {      /* the hidden copies of the game that play extra bots (h2_bot_lobby.c) */
+                File dir = new File(install, "bots/" + n + "/logs");
+                l = logs(dir);
+                if (l.length > 0) log(z, l[0], 4 * TAIL, "bots" + n + "-" + l[0].getName());
+                log(z, new File(dir, "server.log"), TAIL, "bots" + n + "-server.log");
+                log(z, new File(dir, "start.txt"), TAIL, "bots" + n + "-start.txt");
             }
-            log(z, new File(install, "app_start.log"), TAIL);   /* what came before the log, or a start that never got there */
         }
+    }
+
+    /* a folder's game logs, the newest first (the names are dates) */
+    private static File[] logs(File dir) {
+        File[] l = dir.listFiles((d, n) -> n.startsWith("halo2-") && n.endsWith(".log"));
+        if (l == null) return new File[0];
+        Arrays.sort(l, Collections.reverseOrder());
+        return l;
     }
 
     private static void text(ZipOutputStream z, String name, String s) throws IOException {
@@ -214,13 +226,13 @@ public class ReportActivity extends DiscActivity {
     }
 
     /* a log with its addresses masked; tail: only that many bytes of its end. ISO 8859-1 keeps every byte as it is */
-    private static void log(ZipOutputStream z, File f, int tail) throws IOException {
+    private static void log(ZipOutputStream z, File f, int tail, String name) throws IOException {
         if (!f.isFile()) return;
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
             if (tail > 0 && r.length() > tail) r.seek(r.length() - tail);
             BufferedReader in = new BufferedReader(new InputStreamReader(new BufferedInputStream(
                     new FileInputStream(r.getFD())), StandardCharsets.ISO_8859_1), 65536);
-            z.putNextEntry(new ZipEntry(f.getName()));
+            z.putNextEntry(new ZipEntry(name));
             for (String s; (s = in.readLine()) != null; ) {
                 int env = s.indexOf("env.txt: "), eq = env < 0 ? -1 : s.indexOf('=', env);
                 if (eq > 0 && isPrivate(s.substring(env + 9, eq))) s = s.substring(0, eq + 1) + " (left out)";

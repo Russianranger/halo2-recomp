@@ -607,7 +607,7 @@ int h2_server_on(void)
         if ((sl = strrchr(s_dir, '\\')) != NULL) *sl = 0;
         snprintf(s_ini, sizeof s_ini, "%s\\%s\\server.ini", s_dir, h2_data_name());
 #if defined(H2_APP)
-        s_on = 0;           /* the Android app is the game, never the server */
+        s_on = h2_bot_copy() != 0;      /* the app is the game, never the server; its extra bots' copies are servers that join */
 #elif defined(H2_LINUX_SERVER)
         s_on = GetPrivateProfileIntA("server", "enabled", 0, s_ini) ? 1 : 0;
 #else
@@ -1246,7 +1246,7 @@ static void copy_teams_apply(void);
 static volatile LONG s_frames;   /* game frames so far (h2_server_frame): a slow PC's menus are slow in frames */
 void h2_server_frame(void)
 {
-#ifdef _WIN32
+#ifdef H2_BOT_LOBBY
     if (!s_on) h2_bot_lobby_frame();     /* a player's game: the bots' teams, the extra bots */
 #endif
     if (s_on != 1) return;   /* h2_server_init (co-op setup) set it up */
@@ -1360,6 +1360,8 @@ static void own_team_set(uint32_t k, int team)
     if (p < 4 && MEM32(0x55D770 + p * 0xC74 + 0x1FC) != (uint32_t)team) MEM32(0x55D770 + p * 0xC74 + 0x1FC) = (uint32_t)team;
 }
 
+void h2_own_team(uint32_t k, int team) { own_team_set(k, team); }       /* h2_bot_lobby.c, for the bots of a person's game */
+
 static void balance_teams(void)
 {
     static DWORD t;
@@ -1438,7 +1440,7 @@ static void copy_teams_apply(void)
         if (!MEM16(u)) continue;
         wide_to_ascii(u, 16, nm, sizeof nm);
         if ((team = h2_copy_team(nm)) < 0) continue;
-        if (MEM8(u + 0x7C) != team) MEM8(u + 0x7C) = (uint8_t)team;
+        own_team_set((uint32_t)k, team);
         if (o < 120) o += snprintf(line + o, sizeof line - o, "%s%s %d", o ? ", " : "", nm, team);
     }
     if (strcmp(line, said)) {
@@ -1642,7 +1644,15 @@ static void copy_done(const char *why)
 {
     srv_log("extra bots: %s: this copy ends\n", why);
     fflush(NULL);
+#ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), 0);
+#else
+    {
+        extern void xbox_PathQuitCleanup(void);     /* toolkit kernel_path.c: the maps it kept in the temporary folder */
+        xbox_PathQuitCleanup();
+        _exit(0);
+    }
+#endif
 }
 static void copy_hears(void)
 {

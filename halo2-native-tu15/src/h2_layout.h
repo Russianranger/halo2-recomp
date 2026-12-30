@@ -55,12 +55,17 @@ static __inline int h2_server_mode(void)
 #endif
 }
 
-/* 1 to 3 when this process is one of the hidden copies of the game that play the lobby's extra bots (h2_bot_lobby.c starts
- * them, as servers that join: h2_server.c), else 0 */
+/* The programs that start hidden copies of themselves for the lobby's extra bots (h2_bot_lobby.c): the game on Windows and
+ * the Android app */
+#if defined(_WIN32) || (defined(H2_ANDROID) && defined(H2_APP) && !defined(H2_DOWNLOADER))
+#define H2_BOT_LOBBY 1
+#endif
+
+/* 1 to 3 when this process is one of those copies (they run as servers that join: h2_server.c), else 0 */
 #define H2_BOT_COPIES 3
 static __inline int h2_bot_copy(void)
 {
-#if defined(_WIN32) && !defined(H2_LINUX_SERVER)
+#ifdef H2_BOT_LOBBY
     static int n = -1;
     if (n < 0) {
         char v[8] = "";
@@ -76,7 +81,11 @@ static __inline int h2_bot_copy(void)
 static __inline const char *h2_player_data_name(void) { return h2_dev_layout() ? "SaveData" : "data"; }
 static __inline const char *h2_data_name(void)
 {
+#ifdef _WIN32
     static const char *const copy[H2_BOT_COPIES] = { "bots\\1", "bots\\2", "bots\\3" };
+#else
+    static const char *const copy[H2_BOT_COPIES] = { "bots/1", "bots/2", "bots/3" };
+#endif
     if (h2_bot_copy()) return copy[h2_bot_copy() - 1];
     if (h2_server_mode()) return "server";
     return h2_player_data_name();

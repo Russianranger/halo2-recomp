@@ -121,7 +121,8 @@ is recommended; on-screen touch controls are there too (a Fire button, or double
   them in Downloads). The game is set up on the device, or on a removable SD card where the game
   files are.
 - **Settings:** **Back**, or **Back + Start** on a controller: resolution, 60 fps,
-  the hi-res texture pack (installed from the menu) and a **Server address** for System
+  the hi-res texture pack (installed from the menu), the bots and their teams
+  ([below](#a-full-lobby-and-teams)) and a **Server address** for System
   Link over the internet or a VPN.
 - System Link plays with the PC builds and the dedicated server.
 
@@ -145,7 +146,7 @@ the same `data\settings.ini` and `data\keymap.ini`:
   screen's own resolution, or 1x to 5x; fullscreen, VSync, frame rate, widescreen),
   **GRAPHICS** (anti-aliasing, anisotropic filtering, hi-res textures, smooth motion, motion
   blur), **GAMEPLAY** (field of view, centered crosshair, HUD at screen edges, language),
-  **NETWORK** (XLink Kai, Public server, System Link), **CONTROLS** and **EXTRAS**. On Windows the F1 menu
+  **NETWORK** (XLink Kai, Public server, System Link), **CONTROLS** and **EXTRAS**. The F1 menu
   also has **BOTS** ([below](#a-full-lobby-and-teams)). In it, Page Up / Page Down or LB / RB switch tabs.
   - A help box explains the selected setting; a small clock after a name marks the ones that
     take effect at the next start.
@@ -466,8 +467,8 @@ every map including the Map Pack), local or over System Link.
 - They get harder as you beat them: each bot has a skill level that rises while human players
   out-score it (faster reactions and turns, more strafing and grenades, better aim with
   precision weapons) and eases back when it is far ahead.
-- **Difficulty**: **Bot difficulty** in the F1 menu (GAMEPLAY) sets the level for the bots you add
-  with Y: Auto (the default, the learning level above), Easy, Normal, Heroic, Legendary (the hardest
+- **Difficulty**: **Bot difficulty** in the F1 menu (GAMEPLAY; on Android the settings' Bots page) sets the level for the
+  bots you add with Y: Auto (the default, the learning level above), Easy, Normal, Heroic, Legendary (the hardest
   fair level), Mythic (faster reactions and turns than a person) or Mixed (each bot draws one of
   Easy to Mythic). Bots in a match draw their level again at once.
 - On anything but Auto the bots **stop learning to fight**: their skill, weapon records, melee and
@@ -485,22 +486,26 @@ every map including the Map Pack), local or over System Link.
 
 ### A full lobby, and teams
 
-On Windows, after 1.2.8, in the F1 menu's **BOTS** tab.
+On Windows and Android, after 1.2.8: the F1 menu's **BOTS** tab, and on Android the **Bots** page of the settings
+(**Back**, or **Back + Start**).
 
 - **Extra bots**: up to 12 more, for Halo 2's limit of 16 players: you, three bots on your own
   console and 12 extra ones. Set the number there, or keep pressing **Y** on Choose Profile once the three are
   in (**X** takes the extra ones out first).
 - They join the **System Link** game you host, about a minute after you open its list of games. Create the
-  game and wait for them there: the tab lists who is still on the way. With no other person in it, they are all you
-  need: no second PC. Split Screen has four places and no extra bots.
+  game and wait for them there: the page lists who is still on the way. With no other person in it, they are all you
+  need: no second device, and no network either. Split Screen has four places and no extra bots.
 - Every four of them are played by a hidden copy of the game (no window, no sound), which takes about 1 GB of memory, up to
   2 GB of temporary disk space and about a processor core while it runs. The game starts and ends the copies by itself;
   their settings, what they learn and their logs are in `bots\1` to `bots\3`.
+- **On Android** a copy takes less memory (a few hundred MB) and about 1 GB of temporary storage. How many a device can keep up
+  with depends on its processor: start with 4 extra bots, and add four at a time while the game stays smooth. The game itself
+  goes first when both want the processor.
 - A full lobby has no place left for a friend. Lower the number before they join: the extra bots leave by themselves.
 - **Teams**, in team games: **Even** (the default; people count too), **Against me**, **With me**, or **By hand**: pick a
   team for each bot in the list, as many teams as the map takes. You choose your own in the lobby as always. The choice also
   counts for your three bots in a game somebody else hosts, except Even, which is up to the host.
-- The number and the teams are kept in `data\settings.ini`, `[bots]`.
+- The number and the teams are kept in `data\settings.ini`, `[bots]` (on Android too).
 
 Bots are for multiplayer only; remove them before a campaign or co-op game.
 
@@ -538,7 +543,7 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   host goes away. Joined players start on red and a host evens out only its own bots, so
   `join_team=blue` (or `red`) puts the joining server's players on that team in team games: a host
   with `bots=3` and `host=spectator`, a joining server with four bots and `join_team=blue`, and one
-  person make 4v4. In a game you host yourself on Windows, the F1 menu does all this
+  person make 4v4. In a game you host yourself on Windows or Android, the menu does all this
   ([A full lobby, and teams](#a-full-lobby-and-teams)).
 - **Map vote** (from 1.2.7): after a match the players choose the next map from three cards. `vote` is the
   seconds to vote (0 turns it off) and `vote_from` what is offered; both are on the web page too.

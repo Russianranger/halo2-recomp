@@ -61,6 +61,16 @@ void halo2_content_sign(void);
 extern int xbox_audio_off;      /* toolkit apu_core.c */
 extern int xbox_input_off;      /* toolkit input/xinput_device.c */
 
+/* What this process is: the dedicated server, or the app's game (H2_APP). The Android app also starts hidden copies of its
+ * game that play a lobby's extra bots (h2_bot_lobby.c): those are servers too, ones that join. */
+#ifndef H2_APP
+#define AS_SERVER 1
+#elif defined(H2_BOT_LOBBY)
+#define AS_SERVER (h2_bot_copy() != 0)
+#else
+#define AS_SERVER 0
+#endif
+
 /* ---- what main.c defines on Windows ---- */
 int g_halo2_single_vblank;      /* 0: a frame per two vblanks (30 fps) */
 int g_halo2_unlock_levels;      /* campaign test switch: never on a server */
@@ -689,12 +699,19 @@ int main(int argc, char **argv)
                             "8080 for the web page): %s\n", h2_fw_tool(), h2_fw_command());
     }
 #else
-    if (h2_disc_setup(root, 0)) return 1;
+    if (!AS_SERVER && h2_disc_setup(root, 0)) return 1;
     if (setup_only) {   /* the Linux game's AppImage: its own progress window, then the game */
         fprintf(stderr, "[SETUP] done: the game files are ready\n");
         return 0;
     }
     h2_diag_start_log();
+#ifdef H2_BOT_LOBBY
+    if (AS_SERVER) {                /* an extra bots' copy: its folder and server.ini are there already */
+        h2_server_on();
+        h2_server_linux_prep();
+        set_default("RECOMP_NET_NAT", "0");     /* no way out to the internet */
+    }
+#endif
 #endif
 
 #ifdef H2_DOWNLOADER
@@ -723,7 +740,7 @@ int main(int argc, char **argv)
     {   /* data/server.ini [server] peers=: players' addresses over a VPN without broadcast (nvnet_link.c); the
          * environment's RECOMP_NET_PEERS (the Unraid template's "Peers") comes first */
         char ini[4096], peers[1024] = "";
-        snprintf(ini, sizeof ini, "%s\\data\\server.ini", root);
+        snprintf(ini, sizeof ini, "%s\\%s\\server.ini", root, h2_data_name());
         GetPrivateProfileStringA("server", "peers", "", peers, sizeof peers, ini);
         if (peers[0]) set_default("RECOMP_NET_PEERS", peers);
     }
@@ -732,7 +749,7 @@ int main(int argc, char **argv)
          * H2_CONSOLES / RECOMP_NET_CONSOLES in the environment come first. */
         char ini[4096], con[64] = "";
         const char *e = getenv("H2_CONSOLES");
-        snprintf(ini, sizeof ini, "%s\\data\\server.ini", root);
+        snprintf(ini, sizeof ini, "%s\\%s\\server.ini", root, h2_data_name());
         if (e && *e) snprintf(con, sizeof con, "%s", e);
         else GetPrivateProfileStringA("server", "consoles", "0", con, sizeof con, ini);
         if (con[0] && strcmp(con, "0") != 0) {
@@ -746,21 +763,18 @@ int main(int argc, char **argv)
         }
     }
     set_default("RECOMP_LAUNCH_DIR", h2_data_name());
-#if !defined(H2_APP) && !defined(H2_LINUX_GAME)
-    setenv("RECOMP_XBLC_MIC", "0", 1);          /* the server opens no microphone */
-#endif
+    if (AS_SERVER) setenv("RECOMP_XBLC_MIC", "0", 1);       /* the server opens no microphone */
     unsetenv("RECOMP_FB_WINDOW");
-#ifdef H2_APP
-    set_default("RECOMP_AUDIO_BUF_COUNT", "8");  /* main.c's: the device ran dry with 4 */
-#else
-    set_default("SDL_AUDIODRIVER", "dummy");
-    set_default("SDL_VIDEODRIVER", "dummy");
-#endif
+    if (!AS_SERVER) set_default("RECOMP_AUDIO_BUF_COUNT", "8");     /* main.c's: the device ran dry with 4 */
+    else {
+        set_default("SDL_AUDIODRIVER", "dummy");
+        set_default("SDL_VIDEODRIVER", "dummy");
+    }
     {   /* the console identity, when the install has one (h2_release.c does the same on Windows) */
         struct stat st;
         if (stat("data/Identity/eeprom.bin", &st) == 0) set_default("RECOMP_XBOX_EEPROM", "data/Identity/eeprom.bin");
 #ifdef H2_APP
-        linux_identity();           /* verified: Xbox Live, as on Windows */
+        if (!AS_SERVER) linux_identity();       /* verified: Xbox Live, as on Windows */
 #endif
         /* The server takes only the EEPROM (its network address). Not its key (eepromkey.bin):
          * the toolkit can verify an identity on Linux since 2026-12-22, and a verified one gives the game the
@@ -770,13 +784,11 @@ int main(int argc, char **argv)
          * list (2026-12-21). System Link needs only the LAN key (consoles=, above), and the server never goes on
          * Xbox Live. */
     }
-#ifndef H2_APP
-    xbox_audio_off = 1;
-    xbox_input_off = 1;
-#endif
-#ifndef H2_APP
-    g_halo2_single_vblank = 0;      /* 30 fps, the retail rate: the simulation ticks 30 times a second */
-#endif
+    if (AS_SERVER) {
+        xbox_audio_off = 1;
+        xbox_input_off = 1;
+        g_halo2_single_vblank = 0;  /* 30 fps, the retail rate: the simulation ticks 30 times a second */
+    }
     /* the app: its Frame rate setting (app_menu.c, applied before this) chooses 30 or 60 */
     xbox_cache_share_read = 1;      /* dev parity with main.c (the co-op resync reads its own checkpoint) */
 
@@ -789,14 +801,14 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);       /* a web client that hangs up mid-reply */
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
-#ifndef H2_APP
-    /* nobody hears a dedicated server: sound positions move on, but no filters, 3D sound or mixing (apu_vp.c) */
-    setenv("RECOMP_APU_SILENT", "1", 0);
-    /* nor sees it: GPU commands run, but draws skip their vertex work (nv2a_pb_exec.c) */
-    setenv("RECOMP_GPU_NODRAW", "1", 0);
-    /* and the game skips drawing the local players' 3D views (apply-gen-patches.py 55) */
-    setenv("H2_SERVER_NOVIEWS", "1", 0);
-#endif
+    if (AS_SERVER) {
+        /* nobody hears a dedicated server: sound positions move on, but no filters, 3D sound or mixing (apu_vp.c) */
+        setenv("RECOMP_APU_SILENT", "1", 0);
+        /* nor sees it: GPU commands run, but draws skip their vertex work (nv2a_pb_exec.c) */
+        setenv("RECOMP_GPU_NODRAW", "1", 0);
+        /* and the game skips drawing the local players' 3D views (apply-gen-patches.py 55) */
+        setenv("H2_SERVER_NOVIEWS", "1", 0);
+    }
 #ifndef H2_APP
     {   /* H2_PROF=<seconds>: where the CPU time goes (prof_linux.c: the server build only, not the apps) */
         extern void h2_prof_start(void);
@@ -823,11 +835,7 @@ int main(int argc, char **argv)
     }
 #ifdef H2_VULKAN
     /* H2_GPU=1: draw with the PC renderer on Vulkan (gpu/vk; the Android experiment); the app always draws */
-#ifdef H2_APP
-    if (1) {
-#else
-    if (getenv("H2_GPU") && !strcmp(getenv("H2_GPU"), "1")) {
-#endif
+    if (!AS_SERVER || (getenv("H2_GPU") && !strcmp(getenv("H2_GPU"), "1"))) {
         extern int bruteforce_d3d11_install(void);
         if (bruteforce_d3d11_install())
             fprintf(stderr, "[GPU] Vulkan renderer installed\n");
@@ -853,8 +861,8 @@ int main(int argc, char **argv)
         extern void xbox_path_set_in_memory_partitions(int enable);
         xbox_path_set_ephemeral_cache_maps(1);
         xbox_path_set_in_memory_partitions(1);
-#ifndef H2_APP
-        {   /* the server's own profiles: data/ServerData/UDATA (h2_server.c), out of a normal game's list */
+#ifndef H2_DOWNLOADER
+        if (AS_SERVER) {    /* the server's own profiles: data/ServerData/UDATA (h2_server.c), out of a normal game's list */
             extern void h2_server_save_root(char *out, size_t n);
             extern void xbox_path_set_udata_dir(const char *dir);
             char sd[MAX_PATH];
@@ -862,14 +870,28 @@ int main(int argc, char **argv)
             xbox_path_set_udata_dir(sd);
         }
 #endif
+#ifdef H2_BOT_LOBBY
+        if (AS_SERVER) {    /* an extra bots' copy plays with the player's downloaded maps */
+            extern void xbox_path_set_tdata_dir(const char *dir);
+            char td[4200];
+            snprintf(td, sizeof td, "%s/%s", root, h2_player_data_name());
+            xbox_path_set_tdata_dir(td);
+        }
+#endif
         xbox_path_init(h2_game_name(), h2_data_name());
     }
     xbox_kernel_bridge_init();
 #ifndef H2_DOWNLOADER
-    halo2_content_sign();
+    if (!h2_bot_copy()) halo2_content_sign();   /* a copy's are the player's game's, which has done it */
 #endif
     xbox_OhciInit();
     xbox_NvnetInit();               /* System Link: UDP port 30740 (RECOMP_NET_PORT) */
+#ifdef H2_BOT_LOBBY
+    {   /* the bots' teams, and the extra bots */
+        extern void h2_bot_lobby_start(void);
+        h2_bot_lobby_start();
+    }
+#endif
 
     g_esp = XBOX_STACK_TOP;
     if (!recomp_dispatch_init())

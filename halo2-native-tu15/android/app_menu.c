@@ -6,6 +6,7 @@
  * as they change; the resolution change is made on the game's render thread at its next frame (app_menu_frame). */
 #ifdef __ANDROID__
 #include <jni.h>
+#include <pthread.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,9 @@
 #include "h2_public_servers.h"   /* public_server: the public online servers in Available Games */
 #ifdef __ANDROID__
 #include <SDL.h>
+#ifndef H2_DOWNLOADER
+#include "h2_bot_lobby.h"        /* the Bots page: not in Content Download */
+#endif
 #else
 #include <SDL3/SDL.h>       /* the Linux desktop game (linux-game/) is SDL3 */
 #endif
@@ -613,6 +617,22 @@ static int game_may_pause(void)
 
 int halo2_overlay_active(void) { return s_open || s_hold; }
 
+#ifdef __ANDROID__
+/* A line over the game for some seconds, from any thread (the PC's: overlay.c). MainActivity shows it (nativeNotice). */
+static pthread_mutex_t s_note_lock = PTHREAD_MUTEX_INITIALIZER;
+static char s_note[200];
+static int s_note_ms;                           /* 0: shown, or none */
+void halo2_overlay_notice(const char *text, int ms)
+{
+    if (!text) return;
+    pthread_mutex_lock(&s_note_lock);
+    snprintf(s_note, sizeof s_note, "%s", h2_tr(text));
+    s_note_ms = ms > 0 ? ms : 8000;
+    pthread_mutex_unlock(&s_note_lock);
+    fprintf(stderr, "[NOTICE] %s\n", text);
+}
+#endif
+
 /* any kept setting by its settings.txt name, rows or not (share_asked); -1 for a name not kept */
 int app_menu_value(const char *name)
 {
@@ -822,6 +842,59 @@ static int voice_on(void)
     return !e || *e != '0';
 }
 
+/* The Bots page: the extra bots and everybody's teams are h2_bot_lobby.c's (data/settings.ini [bots]), the bots' difficulty is
+ * a setting of this file. Content Download has no bots. */
+static size_t bots_get(char *out, size_t n)
+{
+#ifndef H2_DOWNLOADER
+    return (size_t)snprintf(out, n, "extra_bots=%d,0,%d,1;bot_teams=%d,0,%d,1;%s=%d,%d,%d,%d;", h2_lobby_extra(), H2_LOBBY_EXTRA,
+                            h2_lobby_teams(), H2_TEAMS_MODES - 1, s_set[S_BOTDIFF].name, s_set[S_BOTDIFF].value, s_set[S_BOTDIFF].lo,
+                            s_set[S_BOTDIFF].hi, s_set[S_BOTDIFF].step);
+#else
+    (void)out; (void)n;
+    return 0;
+#endif
+}
+static int bots_set(const char *name, int value)        /* 1: it was one of those two */
+{
+#ifndef H2_DOWNLOADER
+    if (!strcmp(name, "extra_bots")) h2_lobby_extra_add(value - h2_lobby_extra());
+    else if (!strcmp(name, "bot_teams")) h2_lobby_teams_set(value);
+    else return 0;
+    fprintf(stderr, "[MENU] %s = %d\n", name, value);
+    return 1;
+#else
+    (void)name; (void)value;
+    return 0;
+#endif
+}
+/* the players: "extra bots\tteams\n", then "bot\tteam\there\tname\n" each (h2_bot_lobby.h H2LobbyLine), player 1 first */
+JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeBots(JNIEnv *env, jclass c)
+{
+#ifndef H2_DOWNLOADER
+    H2LobbyLine l[1 + H2_LOBBY_OWN + H2_LOBBY_EXTRA];
+    char out[32 + sizeof l / sizeof l[0] * 48];
+    int i, o, hosting = 0, teams = 0, n = h2_lobby_list(l, (int)(sizeof l / sizeof l[0]), &hosting, &teams);
+    (void)c;
+    o = snprintf(out, sizeof out, "%d\t%d\n", h2_lobby_extra(), h2_lobby_teams());
+    for (i = 0; i < n; i++)
+        o += snprintf(out + o, sizeof out - (size_t)o, "%d\t%d\t%d\t%s\n", l[i].bot, l[i].team, l[i].here, l[i].name);
+    return (*env)->NewStringUTF(env, out);
+#else
+    (void)env; (void)c;
+    return NULL;
+#endif
+}
+JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeBotTeam(JNIEnv *env, jclass c, jint bot, jint dir)
+{
+    (void)env; (void)c;
+#ifndef H2_DOWNLOADER
+    h2_lobby_team_step(bot, dir);
+#else
+    (void)bot; (void)dir;
+#endif
+}
+
 /* "name=value,lo,hi,step;..." in menu order */
 JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsGet(JNIEnv *env, jclass c)
 {
@@ -849,6 +922,7 @@ JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsG
     for (i = S_PAD; i <= S_PADLAST && n < sizeof out; i++)
         n += (size_t)snprintf(out + n, sizeof out - n, "%s=%d,%d,%d,%d;", s_set[i].name, s_set[i].value,
                               s_set[i].lo, s_set[i].hi, s_set[i].step);
+    if (n < sizeof out) bots_get(out + n, sizeof out - n);
     return (*env)->NewStringUTF(env, out);
 }
 
@@ -859,7 +933,7 @@ JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingSet(J
     int i;
     (void)c;
     if (!k) return;
-    for (i = 0; i < S_ALL; i++)
+    for (i = bots_set(k, (int)value) ? S_ALL : 0; i < S_ALL; i++)
         if (!strcmp(k, s_set[i].name)) {
             s_set[i].value = clampi((int)value, s_set[i].lo, s_set[i].hi);
             apply(i, 0);
@@ -943,6 +1017,17 @@ JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeMapsNote(
     char line[260];
     (void)cls;
     return h2_maps_note(&seq, line, sizeof line) ? (*env)->NewStringUTF(env, line) : NULL;
+}
+/* the newest line of halo2_overlay_notice, once: "milliseconds\ntext", or NULL */
+JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeNotice(JNIEnv *env, jclass cls)
+{
+    char out[240] = "";
+    (void)cls;
+    pthread_mutex_lock(&s_note_lock);
+    if (s_note_ms) snprintf(out, sizeof out, "%d\n%s", s_note_ms, s_note);
+    s_note_ms = 0;
+    pthread_mutex_unlock(&s_note_lock);
+    return out[0] ? (*env)->NewStringUTF(env, out) : NULL;
 }
 /* which languages have a voice pack (h2_voices.h): bit <language index> (0: the English ones) */
 JNIEXPORT jint JNICALL Java_org_halo2recomp_game_MainActivity_nativeVoicePacks(JNIEnv *env, jclass cls)

@@ -25,8 +25,8 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import org.libsdl.app.SDLControllerManager;
 
-/* The settings menu (the system Back button, or Back + Start on a controller; app_menu.c). Four pages (the user,
- * 2026-12-21: "less cluttered and more user friendly"): Display, Game, Controls, Online; a line a setting, its name on
+/* The settings menu (the system Back button, or Back + Start on a controller; app_menu.c). Pages (the user,
+ * 2026-12-21: "less cluttered and more user friendly"), a line a setting, its name on
  * the left and a switch, a slider or arrows on the right; Resume and Quit game always in view at the bottom.
  * Touch: tap a tab, a switch's line, an arrow, or drag a slider. Controller: D-pad or left stick, left / right change,
  * A chooses, L1 / R1 turn the page, B / Back / Start close. */
@@ -35,6 +35,9 @@ final class SettingsMenu extends Dialog {
         String key, label, help;
         int value, lo, hi, step, page;
         boolean action;
+        boolean fixed;                          /* a line that only says something */
+        int player = -1;                        /* the Bots page's list: 0 player 1, 1 to 3 the bots here, then the extra ones */
+        boolean there;                          /* ...and that player is in the list now */
         LinearLayout line;
         TextView name, val, left, right;
         SeekBar bar;
@@ -43,17 +46,32 @@ final class SettingsMenu extends Dialog {
 
     private static final int C_PANEL = 0xF20A1A33, C_EDGE = 0xFF4A7BC0, C_TITLE = 0xFFDDEBFF, C_TEXT = 0xFFC4D6EF,
             C_SEL_BG = 0xFF1E4680, C_SEL_TEXT = 0xFFFFFFFF, C_HELP = 0xFF8FB0D8, C_BTN = 0xFF1B3560, C_ON = 0xFF2A5A9A;
-    private static final String[] PAGES = { "Display", "Game", "Controls", "Buttons", "Online", "Audio" };
-    /* the Audio page has the microphone only, so it is there where voice chat runs (app_menu.c) */
-    private static int sPages;
-    private static int pages() {
-        if (sPages == 0) sPages = MainActivity.nativeSettingsGet().contains("mic_mode=") ? 6 : 5;
-        return sPages;
+    private static final String[] PAGES = { "Display", "Game", "Bots", "Controls", "Buttons", "Online", "Audio" };
+    private static final int GAME = 1, BOTS = 2, AUDIO = 6;
+    /* A page with nothing on it is left out: the Audio page has the microphone only, which is there where voice chat runs, and
+     * Content Download has no bots (app_menu.c) */
+    private static boolean[] sHas;
+    private static boolean has(int page) {
+        if (sHas == null) {
+            String all = MainActivity.nativeSettingsGet();
+            boolean[] h = new boolean[PAGES.length];
+            java.util.Arrays.fill(h, true);
+            h[BOTS] = all.contains("extra_bots=");
+            h[AUDIO] = all.contains("mic_mode=");
+            sHas = h;
+        }
+        return sHas[page];
+    }
+    /* the page dir (1 or -1) further on, round */
+    private static int next(int page, int dir) {
+        do page = (page + dir + PAGES.length) % PAGES.length; while (!has(page));
+        return page;
     }
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
         { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack" },
         { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "report", "bot" },
+        { "extra_bots", "bot_teams", "bot_difficulty" },        /* then the players (addPlayers) */
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
         { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
@@ -65,7 +83,9 @@ final class SettingsMenu extends Dialog {
 
     private final MainActivity mAct;
     private final ArrayList<Row> mRows = new ArrayList<>();
-    private final TextView[] mTabs = new TextView[PAGES.length];
+    private final TextView[] mTabs = new TextView[PAGES.length];       /* null: not there */
+    private final Row[] mPlayers = new Row[16];
+    private Row mCount;                         /* "13 of 16 players", over them */
     private TextView mResume, mQuit, mHelp;
     private ScrollView mScroll;
     private LinearLayout mList;
@@ -119,6 +139,9 @@ final class SettingsMenu extends Dialog {
         case "bot": return "Bot";
         case "language": return "Language";
         case "public_server": return "Public server";
+        case "extra_bots": return "Extra bots";
+        case "bot_teams": return "Teams";
+        case "bot_difficulty": return "Bot difficulty";
         case "button_prompts": return "Button prompts";
         case "touch_controls": return "Touch controls";
         case "touch_opacity": return "Touch opacity";
@@ -155,6 +178,17 @@ final class SettingsMenu extends Dialog {
     private static final String[] PAD = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click",
             "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
     private static final String[] STICKS = { "As in the profile", "Left moves, right looks", "Right moves, left looks" };
+    /* the Bots page (h2_bot_lobby.h, h2_bot.c): how the bots are put on teams, their levels, and the game's teams */
+    private static final String[] TEAMS_BY = { "Even", "Against me", "With me", "By hand" };
+    private static final String[] TEAMS_HELP = {
+            "In a team game the bots fill both sides evenly, counting the people too.",
+            "In a team game every bot plays against you.",
+            "In a team game every bot plays on your side.",
+            "In a team game each bot plays on the team you pick for it in the list. How many teams there are depends on the map." };
+    private static final String[] LEVELS = { "Auto", "Easy", "Normal", "Heroic", "Legendary", "Mythic", "Mixed" };
+    private static final String[] TEAM = { "Red", "Blue", "Yellow", "Green", "Purple", "Orange", "Brown", "Pink" };
+    private static final int[] TEAM_COLOR = { 0xFFFF7D73, 0xFF86B4FF, 0xFFFFDC6A, 0xFF86D992, 0xFFC9A2FF, 0xFFFFAC62, 0xFFD3A884,
+            0xFFFFADD2 };
     private static final int[] PAD_DEFAULTS = { 0, 1, 2, 3, 4, 5, 7, 6, 8, 9, 14, 15, 0 };
     private static boolean isPad(Row r) { return r.key.startsWith("pad_") && !r.action; }
 
@@ -196,6 +230,10 @@ final class SettingsMenu extends Dialog {
         case "button_prompts": return "The buttons shown in the game's text. Match device follows the controller "
                 + "you used last; Switch Pro and Joy-Con show Nintendo's letters by position (B bottom, A right).";
         case "public_server": return "Lists USA West Slayer, the public online server, in System Link's Available Games.";
+        case "extra_bots": return "More bots than the three that fit beside you (Y on Choose Profile), up to 16 players. They join the "
+                + "System Link game you host, about a minute after you open its list of games. Every four need about 1 GB of free storage.";
+        case "bot_difficulty": return "How well your bots (Y) play. Auto learns as you beat them; on the other levels they stop learning "
+                + "to fight. Mythic reacts faster than a person, Mixed draws Easy to Mythic.";
         case "bot": return "Yes: the bot plays as you (moves, aims and fights by itself; your controls are ignored). "
                 + "No: you play. Changes right away.";
         default: return "";
@@ -203,12 +241,17 @@ final class SettingsMenu extends Dialog {
     }
 
     private static String valueText(Row r) {
+        if (r.player >= 0) return r.value >= 0 && r.value < TEAM.length ? tr(TEAM[r.value]) : "-";
+        if (r.fixed) return "";
         if (r.key.equals("pad_sticks")) return tr(STICKS[r.value % 3]);
         if (isPad(r)) return tr(PAD[r.value & 15]);
         switch (r.key) {
         case "resolution": return r.value != 0 ? tr("Match display") : "1x";
         case "frame_rate": return r.value == 2 ? tr("Auto") : r.value != 0 ? "60 fps" : "30 fps";
         case "bot": return r.value != 0 ? tr("Yes") : tr("No");
+        case "extra_bots": return Integer.toString(r.value);
+        case "bot_teams": return tr(TEAMS_BY[r.value & 3]);
+        case "bot_difficulty": return tr(LEVELS[r.value % LEVELS.length]);
         case "language": {
             final String[] names = { "English", "日本語", "Deutsch", "Français", "Español", "Italiano", "한국어", "繁體中文" };
             return r.value >= 0 && r.value < names.length ? names[r.value] : "?";
@@ -228,17 +271,70 @@ final class SettingsMenu extends Dialog {
     }
 
     private static boolean isSwitch(Row r) {
-        return !r.action && r.lo == 0 && r.hi == 1 && !r.key.equals("resolution") && !r.key.equals("frame_rate");
+        return !r.action && !r.fixed && r.lo == 0 && r.hi == 1 && !r.key.equals("resolution") && !r.key.equals("frame_rate");
     }
     private static boolean isSlider(Row r) {
-        return !r.action && !isPad(r) && r.step > 0 && (r.hi - r.lo) / r.step >= 4 && !r.key.equals("button_prompts") &&
-               !r.key.equals("language");
+        return !r.action && !r.fixed && !isPad(r) && r.player < 0 && r.step > 0 && (r.hi - r.lo) / r.step >= 4 &&
+               !r.key.equals("button_prompts") && !r.key.equals("language") && !r.key.equals("bot_difficulty");
     }
 
     private void addAction(String key, String label, String help) {
         Row r = new Row();
         r.key = key; r.label = label; r.help = help; r.action = true;
         mRows.add(r);
+    }
+
+    /* the Bots page's list: how many players, player 1, then a line for each bot with its team; readPlayers fills it in */
+    private void addPlayers() {
+        mCount = new Row();
+        mCount.key = "players";
+        mCount.label = mCount.help = "";
+        mCount.fixed = true;
+        mRows.add(mCount);
+        for (int i = 0; i < mPlayers.length; i++) {
+            Row r = new Row();
+            r.key = "player" + i;
+            r.label = "";
+            r.help = "The team this bot plays on in a team game. Changing it sets Teams to By hand.";
+            r.player = i;
+            r.fixed = i == 0;                   /* player 1 picks a team in the lobby */
+            r.hi = TEAM.length - 1;
+            r.step = 1;
+            mPlayers[i] = r;
+            mRows.add(r);
+        }
+        for (Row r : mRows) if (r == mCount || r.player >= 0) r.page = BOTS;
+    }
+
+    /* the list and the two settings as the game has them now (app_menu.c nativeBots). A bot can come or go above the chosen
+     * line: the choice stays with the line, not its place */
+    private void readPlayers() {
+        String all = null;
+        try { all = MainActivity.nativeBots(); } catch (Throwable t) { }
+        if (all == null) return;
+        ArrayList<Row> was = shown();
+        Row on = mSel < was.size() ? was.get(mSel) : null;
+        int past = mSel - was.size(), n = 0;
+        String[] lines = all.split("\n");
+        for (Row r : mPlayers) r.there = false;
+        for (int i = 1; i < lines.length; i++) {
+            String[] v = lines[i].split("\t", 4);
+            int p = Integer.parseInt(v[0]) + 1;
+            if (p >= mPlayers.length) continue;
+            Row r = mPlayers[p];
+            r.there = true;
+            r.value = Integer.parseInt(v[1]);
+            r.name.setText(v[2].equals("1") ? v[3] : String.format(tr("%s (on the way)"), v[3]));
+            n++;
+        }
+        mCount.name.setText(String.format(tr("%d of 16 players"), n));
+        String[] v = lines[0].split("\t");
+        for (Row r : mRows) {
+            if (r.key.equals("extra_bots")) r.value = Integer.parseInt(v[0]);
+            else if (r.key.equals("bot_teams")) r.value = Integer.parseInt(v[1]);
+        }
+        ArrayList<Row> now = shown();
+        mSel = on == null ? now.size() + past : now.contains(on) ? now.indexOf(on) : Math.min(mSel, now.size());
     }
 
     private TextView text(float size, int color) {
@@ -315,9 +411,12 @@ final class SettingsMenu extends Dialog {
         for (int p = 0; p < ROWS.length; p++)
             for (String key : ROWS[p])
                 for (Row r : mRows) if (r.key.equals(key)) { r.page = p; sorted.add(r); }
-        for (Row r : mRows) if (!sorted.contains(r)) { r.page = 1; sorted.add(r); }
+        for (Row r : mRows) if (!sorted.contains(r)) { r.page = GAME; sorted.add(r); }
         mRows.clear();
         mRows.addAll(sorted);
+        if (has(BOTS)) addPlayers();
+        android.util.DisplayMetrics m = mAct.getResources().getDisplayMetrics();
+        final int width = (int) Math.min(dp(600), m.widthPixels * 0.92f);
 
         LinearLayout panel = new LinearLayout(getContext());
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -329,16 +428,29 @@ final class SettingsMenu extends Dialog {
         panel.setBackground(bg);
 
         LinearLayout tabs = new LinearLayout(getContext());
-        for (int i = 0; i < pages(); i++) {
+        float size = 15;
+        int count = 0;
+        for (int i = 0; i < PAGES.length; i++) if (has(i)) count++;
+        {   /* as big as the longest name allows in its share of the width */
+            Paint p = new Paint();
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            float room = (width - dp(32) - (count - 1) * dp(6)) / (float) count - dp(6);
+            for (int i = 0; i < PAGES.length; i++) {
+                p.setTextSize(dp(100));
+                if (has(i)) size = Math.min(size, Math.max(10, 100 * room / p.measureText(tr(PAGES[i]))));
+            }
+        }
+        for (int i = 0; i < PAGES.length; i++) {
+            if (!has(i)) continue;
             final int page = i;
-            TextView t = text(15, C_TITLE);
+            TextView t = text(size, C_TITLE);
             t.setText(tr(PAGES[i]));
             t.setGravity(Gravity.CENTER);
             t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setPadding(dp(4), dp(10), dp(4), dp(10));
+            t.setPadding(dp(2), dp(10), dp(2), dp(10));
             t.setOnClickListener(v -> { mShowSel = false; open(page); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            if (i > 0) lp.leftMargin = dp(8);
+            if (tabs.getChildCount() > 0) lp.leftMargin = dp(6);
             tabs.addView(t, lp);
             mTabs[i] = t;
         }
@@ -371,8 +483,7 @@ final class SettingsMenu extends Dialog {
         panel.addView(foot);
 
         setContentView(panel);
-        android.util.DisplayMetrics m = mAct.getResources().getDisplayMetrics();
-        w.setLayout((int) Math.min(dp(600), m.widthPixels * 0.92f), (int) Math.min(dp(500), m.heightPixels * 0.95f));
+        w.setLayout(width, (int) Math.min(dp(500), m.heightPixels * 0.95f));
         mShowSel = padConnected();
         open(sPage);
         mSel = shown().size();                  /* Resume */
@@ -439,6 +550,13 @@ final class SettingsMenu extends Dialog {
             lp.rightMargin = dp(8);
             l.addView(r.val, lp);
             l.setOnClickListener(v -> { chosen(r); refresh(); });
+        } else if (r.fixed) {
+            r.val = text(15, C_TITLE);
+            r.val.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(130), ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.leftMargin = lp.rightMargin = dp(44);        /* where the others' arrows are */
+            l.addView(r.val, lp);
+            if (r.player < 0) r.name.setTypeface(Typeface.DEFAULT_BOLD);
         } else {
             r.left = r.action ? null : arrow(l, "\u25C0", () -> { chosen(r); step(r, -1); refresh(); });
             r.val = text(15, C_TITLE);
@@ -482,12 +600,13 @@ final class SettingsMenu extends Dialog {
         ArrayList<Row> s = new ArrayList<>();
         boolean touch = value("touch_controls") != 0;
         for (Row r : mRows)
-            if (r.page == sPage && (touch || !r.key.startsWith("touch_") || r.key.equals("touch_controls"))) s.add(r);
+            if (r.page == sPage && (touch || !r.key.startsWith("touch_") || r.key.equals("touch_controls")) &&
+                (r.player < 0 || r.there)) s.add(r);
         return s;
     }
 
     private void open(int page) {
-        sPage = Math.max(0, Math.min(page, pages() - 1));
+        sPage = has(page) ? page : 0;
         mSel = 0;
         mQuitAsk = mPackAsk = false;
         refresh();
@@ -504,9 +623,10 @@ final class SettingsMenu extends Dialog {
     }
 
     private void refresh() {
+        if (sPage == BOTS) readPlayers();
         ArrayList<Row> s = shown();
         if (mSel > s.size() + 1) mSel = s.size() + 1;
-        for (int i = 0; i < mTabs.length; i++) paint(mTabs[i], i == sPage);
+        for (int i = 0; i < mTabs.length; i++) if (mTabs[i] != null) paint(mTabs[i], i == sPage);
         boolean same = mList.getChildCount() == s.size();
         for (int i = 0; same && i < s.size(); i++) same = mList.getChildAt(i) == s.get(i).line;
         if (!same) {
@@ -520,7 +640,8 @@ final class SettingsMenu extends Dialog {
             g.setColor(sel ? C_SEL_BG : Color.TRANSPARENT);
             g.setCornerRadius(dp(5));
             r.line.setBackground(g);
-            r.name.setTextColor(sel ? C_SEL_TEXT : C_TEXT);
+            r.name.setTextColor(sel || r == mCount ? C_SEL_TEXT : C_TEXT);
+            if (r.player >= 0) r.val.setTextColor(r.value >= 0 && r.value < TEAM.length ? TEAM_COLOR[r.value] : C_TITLE);
             if (r.toggle != null) r.toggle.set(r.value != 0);
             else if (r.bar != null) {
                 r.bar.setProgress((r.value - r.lo) / r.step);
@@ -532,6 +653,7 @@ final class SettingsMenu extends Dialog {
         mQuit.setText(tr(mQuitAsk ? "Tap again to quit" : "Quit game"));
         String h = mSel < s.size() ? s.get(mSel).help : mSel == s.size() ? "" :
                 "Closes Halo 2. Campaign progress since the last checkpoint is lost.";
+        if (mSel < s.size() && s.get(mSel).key.equals("bot_teams")) h = TEAMS_HELP[s.get(mSel).value & 3];
         if (!mShowSel) h = "";
         if (!h.isEmpty() && mSel < s.size() && s.get(mSel).key.equals("language")
                 && (s.get(mSel).value > 0 || (voicePacks() & 1) == 0))
@@ -596,7 +718,8 @@ final class SettingsMenu extends Dialog {
     }
 
     private void step(Row r, int dir) {
-        if (r.action) return;
+        if (r.action || r.fixed) return;
+        if (r.player > 0) { MainActivity.nativeBotTeam(r.player - 1, dir); return; }
         int v = r.value + dir * r.step;
         if (isSlider(r)) v = Math.max(r.lo, Math.min(v, r.hi));
         if (v > r.hi) v = r.lo;                 /* wraps, so one button cycles a setting */
@@ -607,7 +730,18 @@ final class SettingsMenu extends Dialog {
             for (int k = 0; k < order.length; k++) if (order[k] == r.value) at = k;
             v = order[(at + dir + order.length) % order.length];
         }
+        if (r.key.equals("bot_difficulty") && r.value == 0 && v != 0) { askDifficulty(r, v); return; }
         set(r, v);
+    }
+
+    /* Bot difficulty leaves Auto, where the bots stop learning to fight: only after a YES, as on the PC (overlay.c diff_ask) */
+    private void askDifficulty(Row r, int level) {
+        MainActivity.dialog(getContext()).setTitle(tr("BOT DIFFICULTY"))
+                .setMessage(tr("Bots stop learning to fight on a fixed level: their skill does not grow until you go back to Auto. What they "
+                        + "have learned is kept. Use this level?"))
+                .setPositiveButton(tr("YES"), (d, w) -> { set(r, level); refresh(); })
+                .setNegativeButton(tr("NO"), null)
+                .show();
     }
 
     private void change(int dir) {
@@ -672,8 +806,9 @@ final class SettingsMenu extends Dialog {
     }
 
     private void move(int d) {
-        int n = shown().size() + 2;
-        if (mShowSel) mSel = (mSel + d + n) % n;
+        ArrayList<Row> s = shown();
+        int n = s.size() + 2;
+        if (mShowSel) do mSel = (mSel + d + n) % n; while (mSel < s.size() && s.get(mSel).fixed);
         /* Resume and Quit game are one line: up from either goes to the last row, down to the first */
         if (d > 0 && mSel == n - 1) mSel = 0;
         else if (d < 0 && mSel == n - 1) mSel = n - 2;
@@ -741,10 +876,10 @@ final class SettingsMenu extends Dialog {
         case KeyEvent.KEYCODE_DPAD_LEFT: change(-1); break;
         case KeyEvent.KEYCODE_DPAD_RIGHT: change(1); break;
         case KeyEvent.KEYCODE_BUTTON_L1: case KeyEvent.KEYCODE_PAGE_UP:
-            open((sPage + pages() - 1) % pages());
+            open(next(sPage, -1));
             break;
         case KeyEvent.KEYCODE_BUTTON_R1: case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_TAB:
-            open((sPage + 1) % pages());
+            open(next(sPage, 1));
             break;
         case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
         case KeyEvent.KEYCODE_Z:                /* the keyboard's A (RECOMP_KEYBOARD, the toolkit's bindings) */

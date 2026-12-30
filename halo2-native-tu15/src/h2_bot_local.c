@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "h2_layout.h"
 #include "gen/recomp_types.h"
 
 #define NONE        0xFFFFFFFFu
@@ -40,7 +41,7 @@ int h2_bot_on_pad1(void);
 int h2_bot_on_pad2(void);
 int h2_bot_on_pad3(void);
 void h2_bot_all_out(void);
-#if defined(_WIN32)
+#ifdef H2_BOT_LOBBY
 int h2_bot_lobby_machines(void);                /* h2_bot_lobby.c: this PC's background copies in the lobby */
 #else
 static int h2_bot_lobby_machines(void) { return 0; }

@@ -94,12 +94,14 @@ static int32_t pad_kind_of(SDL_JoystickID id)
     default: return 0;
     }
 }
+static SDL_Window *s_window;
 void app_menu_frame(void);
 void app_menu_boot(void);
 void app_menu_request(void);
 void halo2_cutscene_view(float amount)
 {
     float g;
+    if (!s_window) return;              /* an extra bots' copy (h2_bot_lobby.c) has no picture */
     app_menu_frame();                   /* every frame on the render thread: a resolution chosen in the menu */
     online_view(nat_live_match_recent(10000) || nvlink_kai_playing(10000));
     if (!g_app_cutscene_fill || !(amount > 0.01f))
@@ -148,8 +150,6 @@ static void widescreen_boot(int w, int h)
 }
 void vkr_output_set_window(void *native_window);
 void vkr_want_window(void);
-
-static SDL_Window *s_window;
 
 static void give_window(void)
 {
@@ -430,6 +430,10 @@ int SDL_main(int argc, char **argv)
                 extern void vkr_pcache_save_now(void);
                 extern void nvlink_close(void);
                 extern void xbox_PathQuitCleanup(void);
+#ifndef H2_DOWNLOADER
+                extern void h2_bot_lobby_quit(void);
+                h2_bot_lobby_quit();    /* the extra bots' copies of the game (h2_bot_lobby.c) */
+#endif
                 vkr_pcache_save_now();
                 nvlink_close();
                 xbox_PathQuitCleanup();

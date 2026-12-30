@@ -228,6 +228,7 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
 ")
     set(LZMA_DIR ${H2_ROOT}/third_party/lzma)
     add_library(main SHARED ${H2_SERVER_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/app_android.c ${CMAKE_CURRENT_SOURCE_DIR}/app_menu.c ${CMAKE_CURRENT_SOURCE_DIR}/app_touch.c
+        ${H2_ROOT}/src/h2_bot_lobby.c # the lobby's extra bots, and the teams
         ${H2_ROOT}/src/h2_gyro.c   # gyro aiming (issue #56)
         ${H2_ROOT}/src/h2_padmap.c # the player's own controller buttons
         ${H2_COREMATH_OBJECTS}
@@ -248,6 +249,12 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     target_link_libraries(main PRIVATE xboxrecomp OpenSSL::Crypto ${H2_SDL2}/lib/libSDL2.a
         ${H2_SHADERC}/obj/local/arm64-v8a/libshaderc_combined.a vulkan android log m dl GLESv2 EGL OpenSLES c++_static c++abi)
     target_link_options(main PRIVATE -Wl,--no-dependent-libraries -Wl,--no-undefined)
+    # libh2copy.so: a program, not a library -- each copy of the game that plays extra bots (bot_copy.c says why the name)
+    add_executable(h2copy ${CMAKE_CURRENT_SOURCE_DIR}/bot_copy.c)
+    set_target_properties(h2copy PROPERTIES PREFIX "lib" OUTPUT_NAME "h2copy" SUFFIX ".so")
+    target_link_options(h2copy PRIVATE -Wl,-z,max-page-size=16384)
+    target_link_libraries(h2copy PRIVATE dl)
+    add_dependencies(main h2copy)
     # libdownloader.so: the disc's Downloader.xbe (Content Download), the Windows halo2_downloader.exe's twin
     # (../linux-game/CMakeLists.txt): its own generated code with the game's window, renderer and pads, loaded by
     # DownloadActivity in a process of its own. Not built when a tree has no src/downloader/gen.
@@ -263,7 +270,7 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
         set_source_files_properties(${H2_DOWNLOADER_DIR}/gen/recomp_dispatch.c PROPERTIES COMPILE_OPTIONS "-URECOMP_GENERATED_CODE")
         target_compile_definitions(h2_dl_gen PRIVATE RECOMP_GENERATED_CODE)     # before the header above, not after it
         get_target_property(_dl main SOURCES)
-        list(FILTER _dl EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_bot_local|h2_server|h2_taps|h2_pace)\\.c$")
+        list(FILTER _dl EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_bot_local|h2_bot_lobby|h2_server|h2_taps|h2_pace)\\.c$")
         list(FILTER _dl EXCLUDE REGEX "TARGET_OBJECTS:h2_gen>")
         add_library(downloader SHARED ${_dl} ${H2_ROOT}/src/downloader/manual.c ${H2_ROOT}/linux-game/downloader_stubs.c
             $<TARGET_OBJECTS:h2_dl_gen>)

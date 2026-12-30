@@ -24,7 +24,7 @@ __attribute__((weak)) void halo2_cutscene_view(float amount) { (void)amount; }  
 
 /* overlay.c */
 __attribute__((weak)) int halo2_overlay_active(void) { return 0; }   /* the app: app_menu.c */
-void halo2_overlay_notice(const char *text, int ms) { (void)ms; if (text) fprintf(stderr, "[NOTICE] %s\n", text); }
+__attribute__((weak)) void halo2_overlay_notice(const char *text, int ms) { (void)ms; if (text) fprintf(stderr, "[NOTICE] %s\n", text); }  /* the Android app has its own */
 
 /* the D3D11 back end */
 #ifndef H2_VULKAN

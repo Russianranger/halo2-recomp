@@ -45,6 +45,10 @@ public class MainActivity extends SDLActivity {
     static native String nativeMapsAsk();
     static native void nativeMapsAnswer(int kind, boolean yes);
     static native String nativeMapsNote();
+    /* app_menu.c: a line to show ("milliseconds\ntext") or null; the Bots page's list, and another team for a bot in it */
+    static native String nativeNotice();
+    static native String nativeBots();
+    static native void nativeBotTeam(int bot, int dir);
     static native String nativeVote();
     static native void nativeVoteCast(int choice);
     static native int[] nativeVoteCard(int choice);
@@ -426,11 +430,18 @@ public class MainActivity extends SDLActivity {
     private TextView mMapsLine;
     private long mMapsLineUntil;
 
-    /* twice a second: a community map to download or the maps of a disc this game lacks, and a download's progress */
+    /* twice a second: a community map to download or the maps of a disc this game lacks, a download's progress, and the
+     * game's own messages (halo2_overlay_notice: a bot on its way) */
     private void mapsTick() {
         String line, ask;
+        int ms = 6000;
         try {
             line = nativeMapsNote();
+            if (line == null && (line = nativeNotice()) != null) {
+                int cut = line.indexOf('\n');
+                ms = Integer.parseInt(line.substring(0, cut));
+                line = line.substring(cut + 1);
+            }
             ask = mMenu != null && mMenu.isShowing() ? null : nativeMapsAsk();
             if (mMapsAsking != null) {
                 if (ask == null) mMapsAsking.dismiss();         /* the lobby is over: the question goes with it */
@@ -453,7 +464,7 @@ public class MainActivity extends SDLActivity {
             }
             mMapsLine.setText(line);
             mMapsLine.setVisibility(android.view.View.VISIBLE);
-            mMapsLineUntil = android.os.SystemClock.uptimeMillis() + 6000;
+            mMapsLineUntil = android.os.SystemClock.uptimeMillis() + ms;
         } else if (mMapsLine != null && android.os.SystemClock.uptimeMillis() > mMapsLineUntil)
             mMapsLine.setVisibility(android.view.View.GONE);
         if (ask == null) return;

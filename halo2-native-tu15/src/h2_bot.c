@@ -408,8 +408,9 @@ static int bot_allowed(void)
 #ifdef H2_APP
     {   /* the Android app: the settings menu's Bot row (app_menu.c), changed at any time */
         extern int g_app_bot;
+        extern int h2_server_on(void);
         (void)v;
-        return g_app_bot;
+        return g_app_bot || h2_server_on();     /* the second: an extra bots' copy (h2_bot_lobby.c) */
     }
 #endif
     if (v < 0) {
@@ -11394,9 +11395,7 @@ static void bot_filter(int pad, uint8_t *out)
 
 /* ---- orders from the keyboard, between PCs (pad 0's bot only) ---- */
 #if BOT_PAD == 0
-#ifdef _WIN32
 #include "h2_bot_lobby.h"
-#endif
 
 /* ---- adding bots in split screen: F3 adds one, Shift+F3 takes the last one out (the user, 2026-12-07: "how can
  * i enter bots in the game on my own"). Only on the four-quadrant Choose Profile screen (System Link or Split
@@ -11737,7 +11736,7 @@ void h2_bot_all_out(void)
         DeleteFileA(p);
     }
 }
-#ifdef _WIN32
+#ifdef H2_BOT_LOBBY
 /* This console has four places. Once they are taken, or spoken for by the bots on their way in, Y asks for an extra bot, one
  * that a hidden copy of the game plays (h2_bot_lobby.c), and X takes the extra ones out first. 1: that was it */
 static int addbot_extra(int remove)
