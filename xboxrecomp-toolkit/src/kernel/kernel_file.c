@@ -115,6 +115,16 @@ static DWORD xbox_access_to_win32(ACCESS_MASK Access)
  * the title asked. */
 int xbox_cache_share_read;
 
+/* Set by a title that runs in several copies at once from the same files (Halo 2: a server or a bots' copy beside
+ * the game): a file opened only to read lets the others read it too. Halo 2 opens a map without sharing to read its
+ * header, and all the copies of one match do so at the same moment: the second to come would be refused, which the
+ * game takes for a map it does not have. */
+int xbox_share_reads;
+static int only_reads(DWORD access)
+{
+    return !(access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE));
+}
+
 static DWORD xbox_share_to_win32(ULONG Share)
 {
     DWORD result = 0;
@@ -430,6 +440,8 @@ NTSTATUS __stdcall xbox_NtCreateFile(
         WIN32_FILE_ATTRIBUTE_DATA fad;
         if (xbox_cache_share_read && xbox_PathInCacheFolder(win_path))
             share |= FILE_SHARE_READ;               /* see xbox_cache_share_read */
+        if (xbox_share_reads && only_reads(access))
+            share |= FILE_SHARE_READ;               /* see xbox_share_reads */
         /* A create of a file that is already in the cache folder overwrites
          * it. The cache is the title's scratch copy of disc files (Halo 2's
          * fonts on Z:): a first run stopped half way leaves some behind, the

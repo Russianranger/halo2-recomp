@@ -44,6 +44,7 @@
 #endif
 #include "gen/recomp_types.h"
 #include "h2_maps.h"
+#include "h2_bot_lobby.h"
 /* built in by cmake/embed_file.cmake: the web page (src/webui/index.html) and the profile template
  * (linux-server/docker/profile-template/profile), written back when the server folder lost them (srv_restore_files) */
 #include "h2_embed_webui.h"
@@ -602,7 +603,7 @@ int h2_server_on(void)
 {
     if (s_on < 0) {
         char *sl;
-        GetModuleFileNameA(NULL, s_dir, sizeof s_dir);
+        h2_install_dir(s_dir, sizeof s_dir);
         if ((sl = strrchr(s_dir, '\\')) != NULL) *sl = 0;
         snprintf(s_ini, sizeof s_ini, "%s\\%s\\server.ini", s_dir, h2_data_name());
 #if defined(H2_APP)
@@ -615,7 +616,7 @@ int h2_server_on(void)
         s_on = h2_server_mode();
         if (s_on) {
             char d[MAX_PATH];
-            snprintf(d, sizeof d, "%s\\server", s_dir);
+            snprintf(d, sizeof d, "%s\\%s", s_dir, h2_data_name());
             CreateDirectoryA(d, NULL);
             if (!GetPrivateProfileIntA("server", "enabled", 0, s_ini)) WritePrivateProfileStringA("server", "enabled", "1", s_ini);
         }
@@ -885,7 +886,7 @@ static void srv_restore_one(const char *rel, const unsigned char *data, size_t n
 }
 static void srv_restore_files(void)
 {
-    srv_restore_one("webui\\index.html", h2_embed_webui, sizeof h2_embed_webui);
+    if (!h2_bot_copy()) srv_restore_one("webui\\index.html", h2_embed_webui, sizeof h2_embed_webui);
     srv_restore_one("profile-template\\profile", h2_embed_profile, sizeof h2_embed_profile);
 }
 static char s_srv_old_name[20];   /* the server profile's name before a rename at this start */
@@ -1241,9 +1242,13 @@ static void trace_player(void)
 static void balance_teams(void);
 static void host_name_apply(void);
 static void join_team_apply(void);
+static void copy_teams_apply(void);
 static volatile LONG s_frames;   /* game frames so far (h2_server_frame): a slow PC's menus are slow in frames */
 void h2_server_frame(void)
 {
+#ifdef _WIN32
+    if (!s_on) h2_bot_lobby_frame();     /* a player's game: the bots' teams, the extra bots */
+#endif
     if (s_on != 1) return;   /* h2_server_init (co-op setup) set it up */
     InterlockedIncrement(&s_frames);
     if (s_trace_player) trace_player();
@@ -1260,7 +1265,8 @@ void h2_server_frame(void)
         if (s_ini_diff) srv_log(SRV_DIFF_NOTE "\n");
     }
     host_name_apply();
-    if (s_in_lobby && s_join) join_team_apply();
+    if (s_in_lobby && h2_bot_copy()) copy_teams_apply();
+    else if (s_in_lobby && s_join) join_team_apply();
     if (s_want_start && !s_start_done && s_in_lobby) {
         do_start();
         InterlockedExchange(&s_start_t, (LONG)(GetTickCount() | 1));
@@ -1289,7 +1295,7 @@ void h2_server_frame(void)
             }
         } else { in_match_t = 0; counted = 0; }
     }
-    web_frame();
+    if (!h2_bot_copy()) web_frame();
 }
 
 /* ---- the host bot's name (2026-12-29): Halo 2 lists a game under its host player's name, and the server's own player,
@@ -1401,6 +1407,31 @@ static void join_team_apply(void)
     if (n * 2 + s_join_team != said) {
         said = n * 2 + s_join_team;
         srv_log("join: %d player(s) on this PC asked for the %s team\n", n, s_join_team ? "blue" : "red");
+    }
+}
+
+/* an extra bots' copy: each bot on the team the player's game has for it */
+static void copy_teams_apply(void)
+{
+    static DWORD t;
+    static char said[160];
+    char line[160] = "", nm[20];
+    int k, o = 0;
+    DWORD now = GetTickCount();
+    if (now - t < 250) return;
+    t = now;
+    for (k = 0; k < 4; k++) {
+        uint32_t u = 0x4DA13C + (uint32_t)k * 0xD0;
+        int team;
+        if (!MEM16(u)) continue;
+        wide_to_ascii(u, 16, nm, sizeof nm);
+        if ((team = h2_copy_team(nm)) < 0) continue;
+        if (MEM8(u + 0x7C) != team) MEM8(u + 0x7C) = (uint8_t)team;
+        if (o < 120) o += snprintf(line + o, sizeof line - o, "%s%s %d", o ? ", " : "", nm, team);
+    }
+    if (strcmp(line, said)) {
+        snprintf(said, sizeof said, "%s", line);
+        if (line[0]) srv_log("teams, as the player's game has them (0 red, 1 blue ...): %s\n", line);
     }
 }
 
@@ -1590,6 +1621,44 @@ static int vote_tick(DWORD now, int people, DWORD *since)
     return 1;
 }
 
+/* ---- an extra bots' copy (h2_bot_lobby.c) ----
+ * It is a joining server, with four differences: it hears the player's game alone until it is in a session, so that game is
+ * the first one listed; how many bots it has is asked of the player's game all the time; its bots take the teams given
+ * there; and it ends when none are wanted, out of the lobby first (the player's game ends it when it is left itself). */
+void nvlink_only_from(const uint8_t mac[6]);        /* toolkit nvnet_link.c */
+static void copy_done(const char *why)
+{
+    srv_log("extra bots: %s: this copy ends\n", why);
+    fflush(NULL);
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+static void copy_hears(void)
+{
+    uint32_t s = MEM32(0x535F34);
+    const uint8_t *host = h2_copy_host();
+    if (host) nvlink_only_from(s && MEM32(s + 0x741C) ? NULL : host);
+}
+/* in the lobby: a bot more or less, one at a time, as the server's own lobby does it (bot_limit below); not under a countdown
+ * (session +0x49A8), when the game takes nobody in. 1: one is on its way in */
+static int copy_count(DWORD now, DWORD *due, int fails)
+{
+    static int was;
+    uint32_t s = MEM32(0x535F34);
+    int have = (int)local_players(), want = h2_copy_want();
+    if (!want || h2_bot_add_busy() || !s || MEM32(s + 0x4980) != 1 || MEM8(s + 0x49A8)) return 0;
+    if (have > want) {
+        bot_cmd("leave", 0);
+        srv_log("extra bots: %d of %d wanted: one leaves\n", want, have);
+        *due = now + 2500;
+    } else if (have < want && (fails < 3 || was != want)) {
+        was = want;
+        bot_cmd("lobbyadd %d", want - 1);
+        srv_log("extra bots: %d of %d wanted: one more joins\n", want, have);
+        return 1;
+    }
+    return 0;
+}
+
 static DWORD WINAPI srv_thread(void *arg)
 {
     /* cur: the screen we believe is on top. The game only reports screens as they open, so after a B that closes
@@ -1625,6 +1694,7 @@ static DWORD WINAPI srv_thread(void *arg)
     /* a match with nobody from another PC in it is ended (empty_*, below the screen walk) */
     DWORD empty_since = 0;
     int empty_ended = 0, empty_back = 0;
+    DWORD quit_t = 0;                  /* an extra bots' copy: since when none are wanted of it */
     (void)arg;
     {   /* no preferences.dat (the frame moved it aside, or a new install): the list starts on Create New Profile, so
          * go straight to Down, A instead of finding out through the name keyboard */
@@ -1734,6 +1804,13 @@ static DWORD WINAPI srv_thread(void *arg)
             }
         }
         web_moderate();
+        if (h2_bot_copy()) {
+            copy_hears();
+            if (h2_copy_want() || cur == 231) quit_t = 0;
+            else if (!quit_t) quit_t = now ? now : 1;
+            /* the lobby is left as a person leaves it (case 14 and the question after it), 15 s at most */
+            if (quit_t && (!join_in || (cur != 14 && cur != 7) || now - quit_t > 15000)) copy_done("none are wanted now");
+        }
         if (lobby_add && (LONG)(now - lobby_add_t) > 3000 && !h2_bot_add_busy()) {
             /* the bot's profile list closed: the screen id stays on it (10), so back to the lobby by hand. The walk
              * stays off meanwhile: its A on the list (screen 10) reached the lobby and started a match (2026-12-08) */
@@ -1844,6 +1921,7 @@ static DWORD WINAPI srv_thread(void *arg)
                     static DWORD asked_t, all_t;
                     int want = s_bots > 3 ? 3 : s_bots, have = (int)local_players() - 1;
                     if (want > s_bot_limit - 1) want = s_bot_limit - 1;   /* the server's own player counts */
+                    if (h2_bot_copy()) want = h2_copy_want() - 1;
                     if (asked_have >= 0 && have == asked_have && now - asked_t < 75000) { last_press = now + 1000; break; }
                     if (MEM32(0x56B000) >= 1 && have < want && tries < want * 2) {
                         char ap[MAX_PATH];
@@ -1881,6 +1959,8 @@ static DWORD WINAPI srv_thread(void *arg)
                     if (on > 2000) { join_left = join_in = 0; press(0, B_B, 0); last_press = now + 4000; }
                     break;
                 }
+                /* fewer places than it has players now, and a console joins whole or not at all: started again with fewer */
+                if (h2_bot_copy() && (int)local_players() > h2_copy_want()) copy_done("too many players for the lobby");
                 if (s_join && !games_listed()) {
                     if (on > 3000 && !join_wait) { join_wait = 1; srv_log("join: no game listed yet: waiting for a host\n"); }
                     listed_t = 0;
@@ -1900,17 +1980,17 @@ static DWORD WINAPI srv_thread(void *arg)
                 break;
             case 14:
                 listed_t = 0;                                     /* in a lobby: back at the list, the wait starts again (case 13) */
-                if (s_join && lobby_players() > local_players()) {
+                if (s_join && !quit_t && lobby_players() > local_players()) {
                     if (!join_in)
                         srv_log("join: in the host's lobby (%u player(s)); my own player is %s\n", lobby_players(),
                                 s_bots >= 4 ? "a bot" : "idle");
                     join_in = 1; join_left = 0; alone_t = now;
-                } else if (s_join && on > 10000 && (!join_in || now - alone_t > 10000)) {   /* on: not the moment a match ends */
+                } else if (s_join && (quit_t || (on > 10000 && (!join_in || now - alone_t > 10000)))) {   /* on: not the moment a match ends */
                     /* the host is gone and left this PC the lobby, or there never was one: A was Create New Game after
                      * all, and no host joins a joining server's game. Everyone here backs out of it (B takes out the
                      * player who pressed it; the last one is asked), and it waits at the list for a host again */
                     if (!join_left)
-                        srv_log(join_in ? "join: the host is gone: leaving its lobby\n"
+                        srv_log(quit_t ? "extra bots: leaving the lobby\n" : join_in ? "join: the host is gone: leaving its lobby\n"
                                         : "join: this lobby has only this PC's players (A was Create New Game): "
                                           "leaving it\n");
                     join_left = 1;
@@ -2014,6 +2094,10 @@ static DWORD WINAPI srv_thread(void *arg)
                 enough_since = 0;
             }
         }
+        if (h2_bot_copy() && join_in && !join_left && !quit_t && cur == 14 && !lobby_add && (LONG)(now - bal_t) >= 0 &&
+            copy_count(now, &bal_t, add_fails)) {
+            lobby_add = 1; lobby_add_t = now; add_had = (int)local_players() - 1;
+        }
         if (ever_lobby && cur == 14 && !lobby_add && s_setup_done && !s_want_start && !s_start_done &&
             (LONG)(now - bal_t) >= 0) {
             /* bots make room for people: with N people in the lobby the bots (pads 2-4) fill it up to bot_limit
@@ -2076,12 +2160,14 @@ void h2_server_init(void)
     done = 1;
     log_init();
     InitializeCriticalSection(&s_list_cs);
-    srv_ini_template();
+    if (!h2_bot_copy()) srv_ini_template();
     load_config();
     if (h2_server_headless()) FreeConsole();   /* a console build: the frame's terminal goes away (h2_server_ui.inc) */
     s_prev_filter = g_usb_gamepad_report_filter;
     g_usb_gamepad_report_filter = srv_filter;
+    if (h2_bot_copy() && h2_copy_host()) nvlink_only_from(h2_copy_host());
     CreateThread(NULL, 0, srv_thread, NULL, 0, NULL);
+    if (h2_bot_copy()) return;      /* an extra bots' copy has no web page, no console and no players to ping */
     web_start();
     cmd_pipe_start();
 }

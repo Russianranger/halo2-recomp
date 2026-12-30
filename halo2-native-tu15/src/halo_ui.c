@@ -629,6 +629,18 @@ static void icon_shape(HDC dc, int icon, int cx, int cy, int size)
         Arc(dc, IX(6), IY(2), IX(15), IY(14), IX(11.5f), IY(15), IX(11.5f), IY(1));
         break;
     }
+    case UI_ICON_BOTS: {            /* a helmet and its visor */
+        POINT p[9], q[5];
+        static const float g[9][2] = { {3, 12.5f}, {2, 6.5f}, {5, 2}, {11, 2}, {14, 6.5f}, {13, 12.5f}, {10, 14.5f}, {6, 14.5f}, {3, 12.5f} };
+        static const float v[5][2] = { {4, 6.5f}, {12, 6.5f}, {11, 10}, {5, 10}, {4, 6.5f} };
+        int i;
+        for (i = 0; i < 9; i++) { p[i].x = IX(g[i][0]); p[i].y = IY(g[i][1]); }
+        for (i = 0; i < 5; i++) { q[i].x = IX(v[i][0]); q[i].y = IY(v[i][1]); }
+        Polyline(dc, p, 9);
+        Polyline(dc, q, 5);
+        LN(6.5f, 12.3f, 9.5f, 12.3f);
+        break;
+    }
     case UI_ICON_EXTRAS:
         Ellipse(dc, IX(1), IY(1), IX(15), IY(15));
         Ellipse(dc, IX(6.5f), IY(6.5f), IX(9.5f), IY(9.5f));

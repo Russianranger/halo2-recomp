@@ -20,13 +20,14 @@
 
 #ifndef H2_DOWNLOADER
 #include "../native/config/extras.h"   /* the EXTRAS page, shared with config.exe */
+#include "h2_bot_lobby.h"              /* the BOTS page */
 #endif
 
 /* The F1 menu: a layered window over the game, drawn like Config.exe
- * (halo_ui.c) with six tabs: DISPLAY, GRAPHICS, GAMEPLAY and NETWORK (the
- * settings, from the table both menus share: settings_ui.h), CONTROLS and
- * EXTRAS (the Map Pack's maps and bonus videos, native/config/extras.c; a video plays in this
- * window, and the downloader has no EXTRAS page). In single player the game
+ * (halo_ui.c) with a tab for each page: the settings (from the table both
+ * menus share: settings_ui.h), CONTROLS, BOTS (how many more and on which teams:
+ * h2_bot_lobby.c) and EXTRAS (the Map Pack's maps and bonus videos, native/config/extras.c; a video plays in this
+ * window). The downloader has neither BOTS nor EXTRAS. In single player the game
  * is paused while it is open; in any multiplayer game it keeps running
  * (game_may_pause). Keyboard: arrows, Enter, Page Up / Down for the tabs, Esc or
  * F1 to close. Pad: D-pad or stick, A, LB / RB for the tabs, B or Start. Mouse: the pointer is freed while a menu is open
@@ -67,25 +68,27 @@ int halo2_shader_build_status(int *done, int *total);
 void halo2_shader_build_background(void);
 /* The first six pages are the table's tabs (SU_TAB_*). */
 #ifndef H2_DOWNLOADER
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_EXTRAS, PAGE_COUNT };
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_BOTS, PAGE_EXTRAS, PAGE_COUNT };
+#define MENU_W 1168                     /* the layout's width: nine tabs, each as wide as eight were in 1040 */
 #else
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_COUNT, PAGE_EXTRAS = -100 };
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_COUNT, PAGE_EXTRAS = -100, PAGE_BOTS };
+#define MENU_W 1040
 #endif
 enum { M_AIM, M_SENS, M_INV };
 static void extras_page_shown(void);
 
-static const char *const TABS[8] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "CONTROLS", "EXTRAS" };
-static const int TAB_ICON[8] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
-                                 UI_ICON_CONTROLS, UI_ICON_KEYS, UI_ICON_EXTRAS };
+static const char *const TABS[9] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "CONTROLS", "BOTS", "EXTRAS" };
+static const int TAB_ICON[9] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
+                                 UI_ICON_CONTROLS, UI_ICON_KEYS, UI_ICON_BOTS, UI_ICON_EXTRAS };
 /* The settings tabs' art panel titles, and the help box's text while no setting is selected. Only the settings
  * pages draw them, but one for every tab: draw_settings reads s_page again for the art panel, and a tab change between
  * that and the page's own check (moving quickly to EXTRAS) read past the end (ipkpjersi, #78). */
-static const char *const PAGE_TITLE[8] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller", "Controls", "Extras" };
-static const char *const PAGE_ABOUT[8] = {
+static const char *const PAGE_TITLE[9] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller", "Controls", "Bots", "Extras" };
+static const char *const PAGE_ABOUT[9] = {
     "How the game fills your screen.", "Picture quality and smoothness.",
     "The view, the HUD and the language.", "Playing with others over System Link.",
     "Volume, speakers and the room's echo.", "Which button does what while you play.",
-    "Keys and mouse.", "Your Map Pack disc's maps and bonus videos.",
+    "Keys and mouse.", "How many bots play, and on which teams.", "Your Map Pack disc's maps and bonus videos.",
 };
 
 static HWND s_game, s_hwnd;
@@ -125,7 +128,7 @@ static unsigned char s_mouse_prev[16];
 static RECT s_upd_r;            /* the UPDATE button, in window coordinates */
 
 /* Where the last paint put things, for the mouse (window coordinates). */
-static RECT s_tab_r[6];
+static RECT s_tab_r[PAGE_COUNT];
 static RECT s_row_r[SU_COUNT], s_prev_r[SU_COUNT], s_next_r[SU_COUNT];   /* a settings tab */
 static RECT s_btn_r[2];                                                /* CLOSE MENU, QUIT GAME (every tab) */
 static RECT s_padreset_r;                                             /* CONTROLLER page: Reset to Default */
@@ -1373,9 +1376,23 @@ static void prompt_no(void)
 
 static int opt_page(void) { return s_page >= 0 && s_page < PAGE_CONTROLS; }
 static void page_ids(void) { s_nids = opt_page() ? su_tab_rows(s_page, s_ids, SU_COUNT) : 0; }
+/* The BOTS page: three settings on the left, then the players in the list on the right without player 1 (h2_bot_lobby.c;
+ * the list as it was last drawn). */
+enum { BOTS_EXTRA, BOTS_TEAMS, BOTS_LEVEL, BOTS_ROWS };
+#ifndef H2_DOWNLOADER
+static H2LobbyLine s_bots[1 + H2_LOBBY_OWN + H2_LOBBY_EXTRA];
+static int s_nbots = 1;
+static RECT s_bot_r[BOTS_ROWS + H2_LOBBY_OWN + H2_LOBBY_EXTRA], s_bot_prev[BOTS_ROWS + H2_LOBBY_OWN + H2_LOBBY_EXTRA],
+            s_bot_next[BOTS_ROWS + H2_LOBBY_OWN + H2_LOBBY_EXTRA];
+static int bots_rows(void) { return BOTS_ROWS + s_nbots - 1; }
+#else
+static int bots_rows(void) { return 0; }
+#endif
+/* the pages with CLOSE MENU and QUIT GAME among their rows */
+static int row_page(void) { return opt_page() || s_page == PAGE_BOTS; }
 /* the CONTROLLER tab's Reset to Default, under its settings */
 static int row_padreset(void) { return s_page == PAGE_PAD ? s_nids : -100; }
-static int row_close(void) { return s_nids + (s_page == PAGE_PAD); }
+static int row_close(void) { return s_page == PAGE_BOTS ? bots_rows() : s_nids + (s_page == PAGE_PAD); }
 static int row_quit(void) { return row_close() + 1; }
 static int row_update(void) { return row_close() + 2; }
 
@@ -1413,6 +1430,7 @@ static int page_rows(void)
 {
     if (s_page == PAGE_EXTRAS) return 5;          /* the videos (extras.c); only installed ones are selected */
     if (s_page == PAGE_CONTROLS) return ui_controls_rows() + 2;   /* + Reset to Default, Clear All */
+    if (s_page == PAGE_BOTS) return bots_rows() + 2 + update_available();
     return s_nids + 2 + update_available();      /* the settings, CLOSE MENU, QUIT GAME, UPDATE */
 }
 
@@ -1569,6 +1587,17 @@ static void nudge(int item, int dir)
         if (item < kb_action_count || item >= kb_action_count + UI_MOUSE_ROWS)
             return;
         id = SU_MOUSE_AIM + (item - kb_action_count);
+#ifndef H2_DOWNLOADER
+    } else if (s_page == PAGE_BOTS) {
+        if (item == BOTS_EXTRA) {               /* round: from none to a full lobby in one step */
+            int n = h2_lobby_extra();
+            h2_lobby_extra_add(dir < 0 && !n ? H2_LOBBY_EXTRA : dir > 0 && n == H2_LOBBY_EXTRA ? -n : dir);
+        }
+        else if (item == BOTS_TEAMS) h2_lobby_teams_set(h2_lobby_teams() + dir);
+        else if (item >= BOTS_ROWS && item < bots_rows()) h2_lobby_team_step(s_bots[item - BOTS_ROWS + 1].bot, dir);
+        if (item != BOTS_LEVEL) return;
+        id = SU_BOT_DIFFICULTY;
+#endif
     } else if (opt_page() && item < s_nids) {
         id = s_ids[item];
     } else
@@ -1714,18 +1743,87 @@ static void activate(int item)
 
 /* ---- drawing -------------------------------------------------------------- */
 
+#ifndef H2_DOWNLOADER
+static void draw_bots(HDC hdc, const UiFonts *f, int x, int y, int bw, int bh)
+{
+    static const char *const LABEL[BOTS_ROWS] = { "Extra bots", "Teams", "Bot difficulty" };
+    static const char *const MODE[H2_TEAMS_MODES] = { "Even", "Against me", "With me", "By hand" };
+    static const char *const MODE_HELP[H2_TEAMS_MODES] = {
+        "In a team game the bots fill both sides evenly, counting the people too.",
+        "In a team game every bot plays against you.",
+        "In a team game every bot plays on your side.",
+        "In a team game each bot plays on the team you pick for it in the list. How many teams there are depends on the map." };
+    static const COLORREF TEAM[8] = { RGB(204, 58, 52), RGB(60, 110, 214), RGB(230, 194, 60), RGB(66, 156, 74),
+                                      RGB(140, 90, 196), RGB(236, 130, 42), RGB(136, 92, 58), RGB(232, 138, 180) };
+    int rx0 = x + ui_px(f, 48), rx1 = x + ui_px(f, 584), ry = y + ui_px(f, 160), i, hosting = 0, teams = 0;
+    int lx0 = x + ui_px(f, 612), lx1 = x + bw - ui_px(f, 48), top, pitch = ui_px(f, 36);
+    char val[64];
+    const char *title, *text;
+    RECT r, t;
+
+    s_nbots = h2_lobby_list(s_bots, (int)(sizeof s_bots / sizeof s_bots[0]), &hosting, &teams);
+    if (s_sel >= page_rows()) s_sel = page_rows() - 1;
+    for (i = 0; i < BOTS_ROWS; i++) {
+        SetRect(&r, rx0, ry + i * ui_px(f, 50), rx1, ry + i * ui_px(f, 50) + ui_px(f, 42));
+        s_bot_r[i] = r;
+        if (i == BOTS_EXTRA) snprintf(val, sizeof val, "%d", h2_lobby_extra());
+        else if (i == BOTS_TEAMS) snprintf(val, sizeof val, "%s", MODE[h2_lobby_teams()]);
+        else value_text(SU_BOT_DIFFICULTY, val, sizeof val);
+        ui_setting_row(hdc, f, &r, LABEL[i], val, i == s_sel, 0, 0, &s_bot_prev[i], &s_bot_next[i]);
+    }
+
+    /* the players: a team's colour, the name, the team */
+    SetRect(&r, lx0, y + ui_px(f, 156), lx1, y + bh - ui_px(f, 84));
+    ui_chamfer(hdc, &r, ui_px(f, 22), RGB(5, 20, 46), RGB(38, 92, 156));
+    SetRect(&t, lx0 + ui_px(f, 22), r.top + ui_px(f, 8), lx1 - ui_px(f, 18), r.top + ui_px(f, 36));
+    snprintf(val, sizeof val, T("%d of 16 players"), s_nbots);
+    ui_text(hdc, f->head, RGB(242, 246, 251), &t, val, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    top = r.top + ui_px(f, 40);
+    for (i = 0; i < s_nbots; i++) {
+        const H2LobbyLine *l = &s_bots[i];
+        int row = BOTS_ROWS + i - 1, team = l->team >= 0 && l->team < 8 ? l->team : -1;
+        char nm[64];
+        SetRect(&r, lx0 + ui_px(f, 34), top + i * pitch, lx1 - ui_px(f, 14), top + (i + 1) * pitch - ui_px(f, 3));
+        SetRect(&t, lx0 + ui_px(f, 18), (r.top + r.bottom) / 2 - ui_px(f, 8), lx0 + ui_px(f, 32), (r.top + r.bottom) / 2 + ui_px(f, 7));
+        if (team >= 0) ui_chamfer(hdc, &t, ui_px(f, 3), TEAM[team], teams ? RGB(242, 246, 251) : RGB(5, 20, 46));
+        snprintf(nm, sizeof nm, l->here ? "%s" : T("%s (on the way)"), l->name);
+        if (!i) {                               /* player 1 picks a team in the lobby (X) */
+            ui_setting_row(hdc, f, &r, nm, team >= 0 ? h2_team_names[team] : "-", 0, 0, UI_ROW_OFF, NULL, NULL);
+            continue;
+        }
+        s_bot_r[row] = r;
+        ui_setting_row(hdc, f, &r, nm, team >= 0 ? h2_team_names[team] : "-", row == s_sel, 0, 0, &s_bot_prev[row], &s_bot_next[row]);
+    }
+
+    SetRect(&t, rx0, y + bh - ui_px(f, 84) - ui_px(f, 260), rx1, y + bh - ui_px(f, 84));
+    title = PAGE_TITLE[PAGE_BOTS]; text = PAGE_ABOUT[PAGE_BOTS];
+    if (s_sel == BOTS_EXTRA) {
+        title = LABEL[0];
+        text = "Bots beyond the three that fit beside you (Y on Choose Profile), up to Halo 2's 16 players. They join the System Link "
+               "game you host, about a minute after you open its list of games. Every four need a hidden copy of the game: about 1 GB of "
+               "memory, 2 GB of free disk space and a processor core while it runs. A full lobby has no place left for another person.";
+    } else if (s_sel == BOTS_TEAMS) { title = LABEL[1]; text = MODE_HELP[h2_lobby_teams()]; }
+    else if (s_sel == BOTS_LEVEL) { title = LABEL[2]; text = su_help(SU_BOT_DIFFICULTY, su_get(&s_edit, SU_BOT_DIFFICULTY), NULL); }
+    else if (s_sel >= BOTS_ROWS && s_sel < bots_rows()) {
+        title = s_bots[s_sel - BOTS_ROWS + 1].name;
+        text = "The team this bot plays on in a team game. Changing it sets Teams to By hand.";
+    }
+    ui_help_box(hdc, f, &t, title, text, NULL, 0);
+}
+#endif
+
 static void draw_settings(HDC hdc, int w, int h)
 {
     UiFonts f;
     RECT all, band, strip, box, foot;
-    float sc = (float)w / 1040.0f;    /* eight tabs (960 for seven) */
+    float sc = (float)w / MENU_W;
     int bw, bh, x, y, i;
     const char *hint;
 
     if ((float)h / 868.0f < sc)
         sc = (float)h / 868.0f;
     ui_fonts_make(&f, sc);
-    bw = ui_px(&f, 1040);
+    bw = ui_px(&f, MENU_W);
     bh = ui_px(&f, 868);
     x = (w - bw) / 2;
     y = (h - bh) / 2;
@@ -1745,6 +1843,9 @@ static void draw_settings(HDC hdc, int w, int h)
         hint = extras_next_video(-1, 1) >= 0
              ? "Select a video and press Enter or A to play it here. Add a Map Pack disc in Config.exe (EXTRAS)."
              : "Your Map Pack disc's maps and bonus videos: add the disc in Config.exe (EXTRAS). F1 or Esc closes.";
+    } else if (s_page == PAGE_BOTS) {
+        draw_bots(hdc, &f, x, y, bw, bh);
+        hint = "Arrows or a click change a setting or a bot's team. Page Up / Down or LB / RB: the other tabs. F1 or Esc closes.";
     } else
 #endif
     if (s_page == PAGE_CONTROLS) {
@@ -1833,8 +1934,8 @@ static void draw_settings(HDC hdc, int w, int h)
             x + bw - ui_px(&f, 36), y + bh - ui_px(&f, 22));
     SetRect(&s_btn_r[0], s_btn_r[1].left - ui_px(&f, 10) - ui_px(&f, 170), s_btn_r[1].top,
             s_btn_r[1].left - ui_px(&f, 10), s_btn_r[1].bottom);
-    ui_button(hdc, &f, &s_btn_r[0], "CLOSE MENU", opt_page() && s_sel == row_close(), 0);
-    ui_button(hdc, &f, &s_btn_r[1], s_set_armed ? "PRESS AGAIN" : "QUIT GAME", opt_page() && s_sel == row_quit(), 0);
+    ui_button(hdc, &f, &s_btn_r[0], "CLOSE MENU", row_page() && s_sel == row_close(), 0);
+    ui_button(hdc, &f, &s_btn_r[1], s_set_armed ? "PRESS AGAIN" : "QUIT GAME", row_page() && s_sel == row_quit(), 0);
     SetRect(&foot, x + ui_px(&f, 36), s_btn_r[0].top, s_btn_r[0].left - ui_px(&f, 14), s_btn_r[0].bottom);
     SetRect(&s_upd_r, 0, 0, 0, 0);
     if (!s_listen && update_available()) {
@@ -1842,7 +1943,7 @@ static void draw_settings(HDC hdc, int w, int h)
         char t[320];
         upd_get(&u);
         snprintf(t, sizeof t, T("Version %s is available (you have %s)."), u.latest, H2N_VERSION);
-        ui_update_banner(hdc, &f, &foot, t, opt_page() && s_sel == row_update(), 0, &s_upd_r);
+        ui_update_banner(hdc, &f, &foot, t, row_page() && s_sel == row_update(), 0, &s_upd_r);
     } else
         ui_text(hdc, f.fine, s_listen ? RGB(247, 148, 29) : RGB(150, 178, 210), &foot, hint,
                 DT_LEFT | DT_VCENTER | DT_WORDBREAK);
@@ -2289,7 +2390,7 @@ static void on_key(WPARAM w)
             save_binds();
         }
     }
-    if (!opt_page() || s_sel != row_quit())
+    if (!row_page() || s_sel != row_quit())
         s_set_armed = 0;
 }
 
@@ -2500,7 +2601,7 @@ static int on_mouse(UINT m, WPARAM w, LPARAM l)
             }
     for (i = 0; i < 2; i++)                          /* CLOSE MENU, QUIT GAME */
         if (PtInRect(&s_btn_r[i], p)) {
-            if (opt_page()) {
+            if (row_page()) {
                 if (s_sel != (i ? row_quit() : row_close())) s_set_armed = 0;
                 s_sel = i ? row_quit() : row_close();   /* pointing selects */
             }
@@ -2516,6 +2617,23 @@ static int on_mouse(UINT m, WPARAM w, LPARAM l)
         if (left) {
             extras_click(NULL, p.x, p.y);       /* PLAY: the video starts here */
             if (extras_selected() >= 0) s_sel = extras_selected();
+        }
+        return 1;
+    }
+#endif
+#ifndef H2_DOWNLOADER
+    if (s_page == PAGE_BOTS) {
+        if (update_available() && PtInRect(&s_upd_r, p))
+            s_sel = row_update();
+        for (i = 0; i < bots_rows(); i++) {
+            if (!PtInRect(&s_bot_r[i], p))
+                continue;
+            if (s_sel != i)
+                s_set_armed = 0;
+            s_sel = i;
+            if (left) nudge(i, PtInRect(&s_bot_prev[i], p) ? -1 : 1);
+            else if (right) nudge(i, -1);
+            break;
         }
         return 1;
     }

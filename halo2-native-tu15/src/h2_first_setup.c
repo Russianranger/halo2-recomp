@@ -435,7 +435,7 @@ int h2_first_setup(void)
     WCHAR msg[1024];
     int server, have, n = 0, i, used = -1, usa_first = 0;
 
-    if (h2_dev_layout() || getenv("H2_FRAME_HWND"))
+    if (h2_dev_layout() || h2_bot_copy() || getenv("H2_FRAME_HWND"))     /* an extra bots' copy: the game is set up */
         return 1;
     halo2_install_root(root, sizeof root);
     snprintf(xbe, sizeof xbe, "%s\\%s\\default.xbe", root, h2_game_name());

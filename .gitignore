@@ -12,6 +12,7 @@ update15-extract/
 Update 1.5 - Maps/
 SaveData/
 SaveData.*/
+halo2-native-tu15/bots/
 DiskConfig.bin
 *.cachemap
 # Reference decomp and XDK material (not ours to publish)

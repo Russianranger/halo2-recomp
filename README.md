@@ -58,7 +58,8 @@ difference between the disc's executables and the update's.
 
 - **Portable:** everything is in the install folder (default `C:\Games\Halo 2 Recomp`):
   the programs, `game_files\` (the disc's files) and `data\` (settings, key map, saves,
-  console identity, logs, downloaded content). There is no uninstaller, no Apps entry and
+  console identity, logs, downloaded content); `server\` and `bots\` are the dedicated server's
+  and the extra bots' own. There is no uninstaller, no Apps entry and
   nothing in the registry or your profile; delete the folder and the shortcuts to remove
   it. Setup refuses a folder it cannot write to, such as Program Files.
 - **Update or repair:** run a newer Setup and choose the same folder. It shows the
@@ -144,8 +145,8 @@ the same `data\settings.ini` and `data\keymap.ini`:
   screen's own resolution, or 1x to 5x; fullscreen, VSync, frame rate, widescreen),
   **GRAPHICS** (anti-aliasing, anisotropic filtering, hi-res textures, smooth motion, motion
   blur), **GAMEPLAY** (field of view, centered crosshair, HUD at screen edges, language),
-  **NETWORK** (XLink Kai, Public server, System Link), **CONTROLS** and **EXTRAS**. In the F1 menu, Page Up /
-  Page Down or LB / RB switch tabs.
+  **NETWORK** (XLink Kai, Public server, System Link), **CONTROLS** and **EXTRAS**. On Windows the F1 menu
+  also has **BOTS** ([below](#a-full-lobby-and-teams)). In it, Page Up / Page Down or LB / RB switch tabs.
   - A help box explains the selected setting; a small clock after a name marks the ones that
     take effect at the next start.
   - Settings that don't apply are greyed, with the reason in the help box: HUD at screen edges
@@ -450,8 +451,9 @@ drifted apart uses UDP port 2311 and TCP port 2312.
 From 1.2.0, computer players can fill a multiplayer game (Slayer and the other game types, on
 every map including the Map Pack), local or over System Link.
 
-- On the **Choose Profile** screen press **Y** to add a bot (up to three on one PC, beside
-  you) and **X** to remove one. They join the lobby like players and play the match.
+- On the **Choose Profile** screen press **Y** to add a bot and **X** to remove one. They join the
+  lobby like players and play the match. An Xbox has four places, so three bots fit beside you;
+  more of them play from the background, below.
 - Bots play fair: they know only what a player could, by sight, the motion tracker, sound,
   their own memory of the map and the scoreboard. They do not see through walls.
 - They learn as they play and keep it in `data\bot_memory` (one file per map): routes and
@@ -478,6 +480,25 @@ every map including the Map Pack), local or over System Link.
 - They drive, fly and man turrets, and choose weapons by how they have done with them.
 - From 1.2.5 they play as a team and go for the objective: flags, bombs, hills, the ball and territories.
 - Names come from `data\bot_names.txt` (one per line) or a built-in list.
+
+### A full lobby, and teams
+
+On Windows, after 1.2.8, in the F1 menu's **BOTS** tab.
+
+- **Extra bots**: up to 12 more, for Halo 2's limit of 16 players: you, three bots on your own
+  console and 12 extra ones. Set the number there, or keep pressing **Y** on Choose Profile once the three are
+  in (**X** takes the extra ones out first).
+- They join the **System Link** game you host, about a minute after you open its list of games. Create the
+  game and wait for them there: the tab lists who is still on the way. With no other person in it, they are all you
+  need: no second PC. Split Screen has four places and no extra bots.
+- Every four of them are played by a hidden copy of the game (no window, no sound), which takes about 1 GB of memory, up to
+  2 GB of temporary disk space and about a processor core while it runs. The game starts and ends the copies by itself;
+  their settings, what they learn and their logs are in `bots\1` to `bots\3`.
+- A full lobby has no place left for a friend. Lower the number before they join: the extra bots leave by themselves.
+- **Teams**, in team games: **Even** (the default; people count too), **Against me**, **With me**, or **By hand**: pick a
+  team for each bot in the list, as many teams as the map takes. You choose your own in the lobby as always. The choice also
+  counts for your three bots in a game somebody else hosts, except Even, which is up to the host.
+- The number and the teams are kept in `data\settings.ini`, `[bots]`.
 
 Bots are for multiplayer only; remove them before a campaign or co-op game.
 
@@ -515,7 +536,8 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   host goes away. Joined players start on red and a host evens out only its own bots, so
   `join_team=blue` (or `red`) puts the joining server's players on that team in team games: a host
   with `bots=3` and `host=spectator`, a joining server with four bots and `join_team=blue`, and one
-  person make 4v4.
+  person make 4v4. In a game you host yourself on Windows, the F1 menu does all this
+  ([A full lobby, and teams](#a-full-lobby-and-teams)).
 - **Map vote** (from 1.2.7): after a match the players choose the next map from three cards. `vote` is the
   seconds to vote (0 turns it off) and `vote_from` what is offered; both are on the web page too.
 - A web page (`[web]` `port`, default 8080) shows the lobby and players, edits the playlist,

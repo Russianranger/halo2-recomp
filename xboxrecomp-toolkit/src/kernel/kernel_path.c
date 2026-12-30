@@ -144,6 +144,7 @@ static int s_user_in_game[2];
  * starts with the same letter as TDATA and must not follow its saves. */
 #define USER_RULE_DIR(r)                                                    \
     (strcmp((r)->sub_posix, "/UDATA") == 0 && s_udata_dir[0] ? s_udata_dir : \
+     strcmp((r)->sub_posix, "/TDATA") == 0 && s_tdata_dir[0] ? s_tdata_dir : \
      (strcmp((r)->sub_posix, "/UDATA") == 0 && s_user_in_game[0]) ||        \
      (strcmp((r)->sub_posix, "/TDATA") == 0 && s_user_in_game[1])           \
          ? s_game_dir : s_user_dir)
@@ -480,24 +481,39 @@ static WCHAR s_game_dir[MAX_PATH];
 static WCHAR s_save_dir[MAX_PATH];
 static WCHAR s_user_dir[MAX_PATH];   /* UDATA/TDATA/TitleCache root: s_save_dir or RECOMP_SAVE_DIR */
 static WCHAR s_udata_dir[MAX_PATH];  /* UDATA alone, when set (xbox_path_set_udata_dir) */
+static WCHAR s_tdata_dir[MAX_PATH];  /* TDATA alone, when set (xbox_path_set_tdata_dir) */
+
+static int user_dir_set(WCHAR out[MAX_PATH], const char *dir)
+{
+    WCHAR *p;
+    size_t len;
+    out[0] = 0;
+    if (!dir || !dir[0] || !MultiByteToWideChar(CP_UTF8, 0, dir, -1, out, MAX_PATH - 96)) {
+        out[0] = 0;
+        return 0;
+    }
+    for (p = out; *p; p++) if (*p == L'/') *p = L'\\';
+    len = wcslen(out);
+    if (len > 3 && out[len - 1] == L'\\') out[len - 1] = 0;
+    SHCreateDirectoryExW(NULL, out, NULL);
+    return 1;
+}
 
 /* The profiles and saves (UDATA) under dir instead of the save dir; TDATA (downloaded content) and the rest stay.
  * A title's dedicated server keeps its own profiles there, so the normal game never lists them. Before
  * xbox_path_init. */
 void xbox_path_set_udata_dir(const char *dir)
 {
-    WCHAR *p;
-    size_t len;
-    s_udata_dir[0] = 0;
-    if (!dir || !dir[0] || !MultiByteToWideChar(CP_UTF8, 0, dir, -1, s_udata_dir, MAX_PATH - 96)) {
-        s_udata_dir[0] = 0;
-        return;
-    }
-    for (p = s_udata_dir; *p; p++) if (*p == L'/') *p = L'\\';
-    len = wcslen(s_udata_dir);
-    if (len > 3 && s_udata_dir[len - 1] == L'\\') s_udata_dir[len - 1] = 0;
-    SHCreateDirectoryExW(NULL, s_udata_dir, NULL);
-    xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "profiles and saves (UDATA) in %S", s_udata_dir);
+    if (user_dir_set(s_udata_dir, dir))
+        xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "profiles and saves (UDATA) in %S", s_udata_dir);
+}
+
+/* The same for the downloaded content (TDATA): a second copy of a title with a save dir of its own plays with the
+ * first one's packages, instead of a copy of them. */
+void xbox_path_set_tdata_dir(const char *dir)
+{
+    if (user_dir_set(s_tdata_dir, dir))
+        xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "downloaded content (TDATA) in %S", s_tdata_dir);
 }
 
 /* Nonzero when a host path lies in the shared cache folder (<save>\Cache, behind
@@ -594,6 +610,10 @@ static void xbox_cleanup_stale_ephemeral_maps(void)
     } while (FindNextFileW(h, &fd));
     FindClose(h);
 }
+
+/* The same, for a title that ended a copy of itself: such a folder is over a gigabyte, and otherwise waits for the next
+ * start. */
+void xbox_path_clean_stale_maps(void) { xbox_cleanup_stale_ephemeral_maps(); }
 
 static int xbox_prepare_ephemeral_map_dir(void)
 {
@@ -1053,6 +1073,7 @@ static char s_game_dir[MAX_PATH];
 static char s_save_dir[MAX_PATH];
 static char s_user_dir[MAX_PATH];   /* UDATA/TDATA/TitleCache root: s_save_dir or RECOMP_SAVE_DIR */
 static char s_udata_dir[MAX_PATH];  /* UDATA alone, when set (xbox_path_set_udata_dir) */
+static char s_tdata_dir[MAX_PATH];  /* TDATA alone, when set (xbox_path_set_tdata_dir) */
 static BOOL s_initialized = FALSE;
 static char s_ephemeral_map_dir[MAX_PATH];
 static int  s_ephemeral_map_atexit;
@@ -1070,19 +1091,30 @@ static void strip_trailing_slash(char* s)
 /* Recursively create a directory and all missing parents. */
 static void mkdir_p(const char* path);
 
-/* See the Windows one: UDATA alone under dir. Backslashes are taken as separators. Before xbox_path_init. */
-void xbox_path_set_udata_dir(const char *dir)
+static int user_dir_set(char out[MAX_PATH], const char *dir)
 {
     size_t len;
-    s_udata_dir[0] = 0;
-    if (!dir || !dir[0] || strlen(dir) >= sizeof(s_udata_dir) - 96)
-        return;
-    snprintf(s_udata_dir, sizeof(s_udata_dir), "%s", dir);
-    for (char *p = s_udata_dir; *p; p++) if (*p == '\\') *p = '/';
-    len = strlen(s_udata_dir);
-    if (len > 1 && s_udata_dir[len - 1] == '/') s_udata_dir[len - 1] = 0;
-    mkdir_p(s_udata_dir);
-    xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "profiles and saves (UDATA) in %s", s_udata_dir);
+    out[0] = 0;
+    if (!dir || !dir[0] || strlen(dir) >= MAX_PATH - 96)
+        return 0;
+    snprintf(out, MAX_PATH, "%s", dir);
+    for (char *p = out; *p; p++) if (*p == '\\') *p = '/';
+    len = strlen(out);
+    if (len > 1 && out[len - 1] == '/') out[len - 1] = 0;
+    mkdir_p(out);
+    return 1;
+}
+
+/* See the Windows ones: UDATA or TDATA alone under dir. Backslashes are taken as separators. Before xbox_path_init. */
+void xbox_path_set_udata_dir(const char *dir)
+{
+    if (user_dir_set(s_udata_dir, dir))
+        xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "profiles and saves (UDATA) in %s", s_udata_dir);
+}
+void xbox_path_set_tdata_dir(const char *dir)
+{
+    if (user_dir_set(s_tdata_dir, dir))
+        xbox_log(XBOX_LOG_INFO, XBOX_LOG_PATH, "downloaded content (TDATA) in %s", s_tdata_dir);
 }
 
 static void mkdir_p(const char* path)
@@ -1221,6 +1253,8 @@ static void xbox_cleanup_stale_ephemeral_maps(void)
     }
     closedir(d);
 }
+
+void xbox_path_clean_stale_maps(void) { xbox_cleanup_stale_ephemeral_maps(); }
 
 static int xbox_prepare_ephemeral_map_dir(void)
 {

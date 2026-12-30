@@ -2003,7 +2003,25 @@ void nvlink_send_xemu(const uint8_t *frame, int len)
         sendto(s_sock, (const char *)frame, len, 0, (const struct sockaddr *)&s_xemu, sizeof s_xemu);
 }
 
+static uint8_t s_only[6];               /* nvlink_only_from */
+static volatile LONG s_only_on;
+void nvlink_only_from(const uint8_t mac[6])
+{
+    if (!mac) { InterlockedExchange(&s_only_on, 0); return; }
+    if (s_only_on && !memcmp(s_only, mac, 6)) return;
+    InterlockedExchange(&s_only_on, 0);
+    memcpy(s_only, mac, 6);
+    InterlockedExchange(&s_only_on, 1);
+}
+
+static int link_recv(uint8_t *frame, int max, int timeout_ms);
 int nvlink_recv(uint8_t *frame, int max, int timeout_ms)
+{
+    int n = link_recv(frame, max, timeout_ms);
+    return n >= 12 && s_only_on && memcmp(frame + 6, s_only, 6) ? 0 : n;
+}
+
+static int link_recv(uint8_t *frame, int max, int timeout_ms)
 {
     char buf[4 + NVLINK_MAX_FRAME];
     fd_set rs;
@@ -2149,6 +2167,7 @@ int  nvlink_say(const char *text) { (void)text; return 0; }
 void nvlink_set_map_handler(void (*cb)(const uint8_t *msg, int n, const NvlinkAddr *from, int from_server)) { (void)cb; }
 int  nvlink_players(NvlinkAddr *out, int max) { (void)out; (void)max; return 0; }
 void nvlink_own_mac(uint8_t mac[6]) { (void)mac; }
+void nvlink_only_from(const uint8_t mac[6]) { (void)mac; }
 int  nvlink_map_send(const NvlinkAddr *to, const void *msg, int n) { (void)to; (void)msg; (void)n; return 0; }
 int  nvlink_recv(uint8_t *frame, int max, int timeout_ms) { (void)frame; (void)max; (void)timeout_ms; return 0; }
 int  nvlink_last_from_xemu(void) { return 0; }

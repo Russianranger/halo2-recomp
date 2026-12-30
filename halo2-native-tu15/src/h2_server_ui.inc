@@ -1869,6 +1869,15 @@ void h2_server_console_open(HWND frame)
         h2_server_profiles_apply();
     }
 }
+/* the same for an extra bots' copy (h2_bot_lobby.c): no icon and no questions, the game that started it wrote its settings */
+void h2_server_copy_open(void)
+{
+    HWND cw = GetConsoleWindow();
+    if (cw) ShowWindow(cw, SW_HIDE);
+    h2_diag_server_mode(server_net_line);
+    log_init();
+    h2_server_profiles_apply();
+}
 /* ---- -cli: the server in a terminal instead of the tray (user, 2026-12-08) ----
  * "halo2_recomp.exe -cli" (or h2server.exe, which starts it so in its own terminal): no tray icon; this terminal
  * shows the server log (server.log in the server's logs folder, what the Console window shows) and takes the same commands. quit,
@@ -1994,6 +2003,7 @@ void h2_server_console_tick(void)
 {
     static DWORD last_tip;
     DWORD now = GetTickCount();
+    if (!s_ui_frame) return;            /* an extra bots' copy */
     if (s_ui_cli || (s_con && IsWindowVisible(s_con))) ui_tail(0);
     if (now - last_tip > 3000) {
         char tip[200];

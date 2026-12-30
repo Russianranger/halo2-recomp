@@ -848,6 +848,12 @@ int main(void)
         xbox_cache_share_read = 1;
     }
 #endif
+#ifdef _WIN32
+    {   /* the game, a server and the extra bots' copies play from the same map files (toolkit kernel_file.c) */
+        extern int xbox_share_reads;
+        xbox_share_reads = 1;
+    }
+#endif
 
 #ifndef H2_DOWNLOADER
     {   /* The process the player started is only the window (h2_frame.c): the
@@ -1083,6 +1089,15 @@ int main(void)
                 h2_server_save_root(sd, sizeof sd);
                 xbox_path_set_udata_dir(sd);
             }
+#ifdef _WIN32
+            if (h2_bot_copy()) {    /* an extra bots' copy plays with the player's downloaded maps (h2_bot_lobby.c) */
+                extern void xbox_path_set_tdata_dir(const char *dir);
+                char root[MAX_PATH], td[MAX_PATH];
+                halo2_install_root(root, sizeof root);
+                snprintf(td, sizeof td, "%s\\%s", root, h2_player_data_name());
+                xbox_path_set_tdata_dir(td);
+            }
+#endif
         }
 #endif
         xbox_path_init(h2_game_name(), h2_data_name());
@@ -1095,7 +1110,7 @@ int main(void)
     {   /* the map packs signed for the hard-drive key just set (h2_content.c) */
         extern void halo2_content_sign(void);
         extern int g_h2_vista_removed, h2_server_on(void);
-        halo2_content_sign();
+        if (!h2_bot_copy()) halo2_content_sign();   /* a copy's are the player's game's, which has done it */
         if (g_h2_vista_removed && !h2_server_on()) {    /* once: the maps are gone now */
             wchar_t w[800];
             if (MultiByteToWideChar(CP_UTF8, 0, T("Uplift and District were made by an older version of Halo 2 Recomp and have been removed: other players could not join a match on them. To play them again, run your Halo 2 for Windows Vista disc through Config.exe (EXTRAS)."), -1, w, 800))
@@ -1108,6 +1123,12 @@ int main(void)
      * Insignia with the player's own console identity (RECOMP_NET=1). */
     xbox_NvnetInit();
 #ifndef H2_DOWNLOADER
+#ifdef _WIN32
+    {   /* the bots' teams, and the extra bots (h2_bot_lobby.c) */
+        extern void h2_bot_lobby_start(void);
+        h2_bot_lobby_start();
+    }
+#endif
     s_fps_forced30 = !g_halo2_single_vblank;     /* RECOMP_HALO2_SINGLE_VBLANK=0 */
     /* The dedicated server runs at 30 fps, the retail rate: the game's simulation ticks 30 times a second either
      * way, and the server draws nothing, so a second frame per tick was only work (2026-12-08) */

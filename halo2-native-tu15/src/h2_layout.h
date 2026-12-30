@@ -10,6 +10,7 @@
  * The program tells the two apart by the folder it runs from (build-ninja or
  * not), so the game, Config.exe (and its XBOX LIVE tab) and the updater agree without
  * a build switch. The install is portable: nothing outside its folder.
+ * Beside data\ are server\ (the dedicated server's) and bots\1 .. bots\3 (the extra bots' copies of the game).
  */
 #ifndef H2_LAYOUT_H
 #define H2_LAYOUT_H
@@ -54,12 +55,43 @@ static __inline int h2_server_mode(void)
 #endif
 }
 
+/* 1 to 3 when this process is one of the hidden copies of the game that play the lobby's extra bots (h2_bot_lobby.c starts
+ * them, as servers that join: h2_server.c), else 0 */
+#define H2_BOT_COPIES 3
+static __inline int h2_bot_copy(void)
+{
+#if defined(_WIN32) && !defined(H2_LINUX_SERVER)
+    static int n = -1;
+    if (n < 0) {
+        char v[8] = "";
+        n = GetEnvironmentVariableA("H2_BOT_COPY", v, sizeof v) == 1 && v[0] >= '1' && v[0] <= '0' + H2_BOT_COPIES ? v[0] - '0' : 0;
+    }
+    return n;
+#else
+    return 0;
+#endif
+}
+
+/* the player's own folder, whichever program this is */
+static __inline const char *h2_player_data_name(void) { return h2_dev_layout() ? "SaveData" : "data"; }
 static __inline const char *h2_data_name(void)
 {
+    static const char *const copy[H2_BOT_COPIES] = { "bots\\1", "bots\\2", "bots\\3" };
+    if (h2_bot_copy()) return copy[h2_bot_copy() - 1];
     if (h2_server_mode()) return "server";
-    return h2_dev_layout() ? "SaveData" : "data";
+    return h2_player_data_name();
 }
 static __inline const char *h2_game_name(void) { return h2_dev_layout() ? "game" : "game_files"; }
+
+/* <root>\ with its backslash, for code without settings.c's halo2_install_root: the program's folder, or the one above
+ * build-ninja\ */
+static __inline void h2_install_dir(char *out, size_t n)
+{
+    char *sl;
+    if (!GetModuleFileNameA(NULL, out, (DWORD)n)) out[0] = 0;
+    if (h2_dev_layout() && (sl = strrchr(out, '\\')) != NULL) *sl = 0;
+    if ((sl = strrchr(out, '\\')) != NULL) sl[1] = 0;
+}
 
 /* <root>\<program>: a program beside the game (build-ninja\ in a development tree) */
 static __inline void h2_bin_path(const char *root, const char *program, char *out, size_t n)

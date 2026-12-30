@@ -12,7 +12,8 @@
  *     console_id.c, nvnet_nat.c), the hand-over to the content downloader, and
  *     the console identity config.exe's XBOX LIVE tab saved in data\Identity.
  * The game and downloader processes it starts inherit all of it (H2_FRAME_HWND
- * marks them), so they leave it alone.
+ * marks them), so they leave it alone. The extra bots' copies of the game get the
+ * same, with what bot_copy_startup says.
  */
 #include <windows.h>
 #include <stdio.h>
@@ -75,11 +76,32 @@ int h2_saves_sign(const char *root, const char *titlekeys, int use);    /* src/h
 static int h2_saves_sign(const char *root, const char *titlekeys, int use) { (void)root; (void)titlekeys; return use; }
 #endif
 
+/* One of the extra bots' copies (h2_bot_lobby.c): what it takes over from the player's game that started it. The console
+ * identity, because the downloaded maps are the player's too, and their packages are signed for the hard-drive key that game
+ * runs with; System Link's key, when it is the consoles' one; and an address of its own, so that two copies started together
+ * never pick the same one (nvnet.c). Not the signature key: a server's profiles are made without it (h2_server.c). It has no
+ * way out to the internet. */
+static void bot_copy_startup(void)
+{
+    static const char *const what[] = { "XBOX_EEPROM", "XBOX_HDKEY", "XBOX_EEPROM_KEY_FILE", "XBOX_LAN_KEY", "XBOX_MAC" };
+    char from[64], to[64], v[MAX_PATH];
+    int i;
+    DWORD n;
+    for (i = 0; i < (int)(sizeof what / sizeof what[0]); i++) {
+        snprintf(from, sizeof from, "H2_COPY_%s", what[i]);
+        snprintf(to, sizeof to, "RECOMP_%s", what[i]);
+        n = GetEnvironmentVariableA(from, v, sizeof v);
+        if (n && n < sizeof v) _putenv_s(to, v);
+    }
+    SecureZeroMemory(v, sizeof v);
+    _putenv_s("RECOMP_NET_NAT", "0");
+}
+
 void h2_release_startup(void)
 {
     char root[MAX_PATH], p[MAX_PATH], q[MAX_PATH], map[3 * MAX_PATH], key[33];
 
-    if (h2_dev_layout() || getenv("H2_FRAME_HWND"))
+    if ((h2_dev_layout() && !h2_bot_copy()) || getenv("H2_FRAME_HWND"))     /* a copy has no launch script */
         return;
 #ifdef H2_RELEASE
     drop_developer_switches();
@@ -121,6 +143,7 @@ void h2_release_startup(void)
     snprintf(map, sizeof map, "downloader.xbe=%s;default.xbe=%s", p, q);
 #endif
     set_default("RECOMP_LAUNCH_MAP", map);
+    if (h2_bot_copy()) { bot_copy_startup(); return; }
 
     /* The console identity, when config.exe's XBOX LIVE tab has saved a verified one. The
      * game's disk caches are made with it, so it is given on every start. */

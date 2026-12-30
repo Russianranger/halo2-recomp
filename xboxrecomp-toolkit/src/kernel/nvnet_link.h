@@ -39,6 +39,9 @@ void nvlink_set_map_handler(void (*cb)(const uint8_t *msg, int n, const NvlinkAd
 int  nvlink_players(NvlinkAddr *out, int max);
 int  nvlink_map_send(const NvlinkAddr *to, const void *msg, int n);
 void nvlink_own_mac(uint8_t mac[6]);     /* this machine's Ethernet address in the game */
+/* Only the frames of the machine with this address come in; NULL: everybody's again. A title that starts a second copy of
+ * itself to join the first one's game (Halo 2's extra bots) lists that game alone, whoever else is on the LAN. */
+void nvlink_only_from(const uint8_t mac[6]);
 /* At exit: tell XLink Kai we left. */
 /* The machines heard so far, for a console: one line each (address, frames, last heard); returns how many. */
 int  nvlink_peers(char *out, int n);

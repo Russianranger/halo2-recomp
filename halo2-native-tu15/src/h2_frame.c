@@ -37,6 +37,7 @@
 #include <string.h>
 
 #include "h2_frame.h"
+#include "h2_layout.h"
 #include "settings.h"
 
 #define WM_FB_TOGGLE_FULLSCREEN (WM_APP + 0x46)   /* the toolkit's (fb_present.c) */
@@ -47,6 +48,7 @@ static int s_server;   /* dedicated server, headless (h2_server.c) */
 int h2_server_headless(void);
 void h2_server_console_open(HWND frame);
 void h2_server_terminal_open(HWND frame);   /* -cli: a terminal instead of the tray (h2_server_ui.inc) */
+void h2_server_copy_open(void);             /* an extra bots' copy (h2_bot_lobby.c): neither */
 int h2_server_cli(void);
 int h2_server_on(void);
 void h2_server_console_tick(void);
@@ -57,6 +59,7 @@ int h2_server_ui_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res);
 int h2_server_headless(void) { return 0; }
 void h2_server_console_open(HWND frame) { (void)frame; }
 void h2_server_terminal_open(HWND frame) { (void)frame; }
+void h2_server_copy_open(void) {}
 int h2_server_cli(void) { return 0; }
 int h2_server_on(void) { return 0; }
 void h2_server_console_tick(void) {}
@@ -337,6 +340,21 @@ static int start_game(void)
     return 1;
 }
 
+/* An extra bots' copy (h2_bot_lobby.c) ends with the game that started it, however that one ends. */
+static DWORD WINAPI watch_parent(LPVOID unused)
+{
+    char v[24] = "";
+    HANDLE p;
+    (void)unused;
+    GetEnvironmentVariableA("H2_BOT_COPY_OF", v, sizeof v);
+    p = OpenProcess(SYNCHRONIZE, FALSE, strtoul(v, NULL, 10));
+    if (p) { WaitForSingleObject(p, INFINITE); CloseHandle(p); }
+    fprintf(stderr, "[FRAME] the game these bots were for has ended\n");
+    s_closing = 1;
+    TerminateJobObject(s_job, 0);           /* WM_FRAME_CHAIN_DONE follows */
+    return 0;
+}
+
 int h2_frame_main(int *exit_code)
 {
     const char *no = getenv("H2_NO_FRAME");
@@ -391,7 +409,8 @@ int h2_frame_main(int *exit_code)
     halo2_settings_load(&set);
     s_server = h2_server_headless();   /* dedicated server: no window, a tray icon (h2_server_ui.inc) */
     if (s_server) {
-        if (h2_server_cli()) h2_server_terminal_open(s_frame);   /* -cli: this terminal */
+        if (h2_bot_copy()) h2_server_copy_open();
+        else if (h2_server_cli()) h2_server_terminal_open(s_frame);   /* -cli: this terminal */
         else h2_server_console_open(s_frame);                    /* the tray icon */
     } else {
         ShowWindow(s_frame, SW_SHOWNORMAL);
@@ -399,15 +418,22 @@ int h2_frame_main(int *exit_code)
     }
     UpdateWindow(s_frame);
     if (!start_game()) {
-        MessageBoxA(s_frame, "The game could not be started.", "Halo 2", MB_ICONERROR);
+        if (!h2_bot_copy()) MessageBoxA(s_frame, "The game could not be started.", "Halo 2", MB_ICONERROR);
         *exit_code = 1;
         return 1;
     }
+    if (h2_bot_copy()) CloseHandle(CreateThread(NULL, 0, watch_parent, NULL, 0, NULL));
     SetTimer(s_frame, TIMER_WATCH, 100, NULL);
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
     *exit_code = (int)s_exit_code;
+#ifndef H2_DOWNLOADER
+    if (h2_bot_copy()) {                    /* the maps it kept in the temporary folder: over a gigabyte */
+        extern void xbox_path_clean_stale_maps(void);
+        xbox_path_clean_stale_maps();
+    }
+#endif
     return 1;
 }

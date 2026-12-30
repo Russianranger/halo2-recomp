@@ -345,11 +345,9 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 
 static void bot_path(char *out, size_t n, const char *name)
 {
-    char exe[MAX_PATH], *slash;
-    GetModuleFileNameA(NULL, exe, MAX_PATH);
-    slash = strrchr(exe, '\\');
-    if (slash) slash[1] = 0;
-    snprintf(out, n, "%s%s\\%s", exe, h2_data_name(), name);
+    char dir[MAX_PATH];
+    h2_install_dir(dir, sizeof dir);
+    snprintf(out, n, "%s%s\\%s", dir, h2_data_name(), name);
 }
 
 static void bot_log(const char *fmt, ...)
@@ -1480,7 +1478,8 @@ static uint32_t *s_tn_idx, s_tn_n, s_tn_size;
 static char s_tn_map[64];
 static void tn_load(void)
 {
-    char exe[MAX_PATH], path[MAX_PATH], *slash;
+    char exe[MAX_PATH], path[MAX_PATH];
+    const char *own = h2_bot_copy() ? h2_player_data_name() : h2_data_name();     /* an extra bots' copy has the player's maps */
     FILE *f = NULL;
     uint32_t h[4];
     int i;
@@ -1488,9 +1487,7 @@ static void tn_load(void)
     snprintf(s_tn_map, sizeof s_tn_map, "%s", s_mem_map);
     free(s_tn_buf); free(s_tn_idx); s_tn_buf = NULL; s_tn_idx = NULL; s_tn_n = s_tn_size = 0;
     if (!s_mem_map[0]) return;
-    GetModuleFileNameA(NULL, exe, MAX_PATH);
-    slash = strrchr(exe, '\\');
-    if (slash) slash[1] = 0;
+    h2_install_dir(exe, sizeof exe);
     for (i = 0; i < 2 && !f; i++) {
         snprintf(path, sizeof path, "%s%s\\maps\\%s.map", exe, i ? "game" : "game_files", s_mem_map);
         f = fopen(path, "rb");
@@ -1499,7 +1496,7 @@ static void tn_load(void)
      * for vehicles with no names read) */
     /* ...and Uplift and District in ...000000A0 (2026-12-23: no names there, so no flag was ever recognised) */
     for (i = 1; i <= 17 && !f; i++) {
-        snprintf(path, sizeof path, "%s%s\\TDATA\\4d530064\\$c\\4d530064%08x\\%s.map", exe, h2_data_name(), i == 17 ? 0xA0 : i, s_mem_map);
+        snprintf(path, sizeof path, "%s%s\\TDATA\\4d530064\\$c\\4d530064%08x\\%s.map", exe, own, i == 17 ? 0xA0 : i, s_mem_map);
         f = fopen(path, "rb");
     }
     if (!f) { bot_log("[BOT] enemy kinds: no map file found for %s (every enemy counts as one kind)\n", s_mem_map); return; }
@@ -2267,6 +2264,11 @@ static int starter_file(char *src, size_t n, const char *name)
     if (slash) slash[1] = 0;
     snprintf(src, n, "%sbot_starter\\%s", exe, name);
     if (GetFileAttributesA(src) != INVALID_FILE_ATTRIBUTES) return 1;
+    if (h2_dev_layout()) {                    /* run from the source tree */
+        h2_install_dir(exe, sizeof exe);
+        snprintf(src, n, "%sinstaller\\bot_starter\\%s", exe, name);
+        if (GetFileAttributesA(src) != INVALID_FILE_ATTRIBUTES) return 1;
+    }
 #ifdef __linux__
     {   /* an AppImage, a container, a service: the program is not in the install folder (H2_DIR), its files are beside it */
         ssize_t l = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -11384,6 +11386,9 @@ static void bot_filter(int pad, uint8_t *out)
 
 /* ---- orders from the keyboard, between PCs (pad 0's bot only) ---- */
 #if BOT_PAD == 0
+#ifdef _WIN32
+#include "h2_bot_lobby.h"
+#endif
 
 /* ---- adding bots in split screen: F3 adds one, Shift+F3 takes the last one out (the user, 2026-12-07: "how can
  * i enter bots in the game on my own"). Only on the four-quadrant Choose Profile screen (System Link or Split
@@ -11711,12 +11716,33 @@ void h2_bot_add_cancel(void)
     for (p = 0; p < 4; p++) s_press_n[p] = 0;
     ReleaseSRWLockExclusive(&s_press_lock);
 }
+#ifdef _WIN32
+/* This console has four places. Once they are taken, or spoken for by the bots on their way in, Y asks for an extra bot, one
+ * that a hidden copy of the game plays (h2_bot_lobby.c), and X takes the extra ones out first. 1: that was it */
+static int addbot_extra(int remove)
+{
+    char t[96];
+    int was = h2_lobby_extra(), n, taken = (int)MEM32(0x56B000);
+    if (s_pad_add_off || !g_h2_profile_screen || taken < 1 || taken > 4) return 0;
+    if (s_add_pad >= 0 && !s_add_remove) taken = s_add_count + 1 + s_add_queue;
+    if (remove ? !was : taken < 4) return 0;
+    n = h2_lobby_extra_add(remove ? -1 : 1);
+    if (n == was) snprintf(t, sizeof t, "That is everybody: Halo 2 takes 16 players");
+    else snprintf(t, sizeof t, n ? "%d extra bot%s: they join the System Link game you host" : "No extra bots", n, n == 1 ? "" : "s");
+    bot_log("[BOT] add bot: extra bots: %d\n", n);
+    halo2_overlay_notice(t, 3500);
+    return 1;
+}
+#else
+static int addbot_extra(int remove) { (void)remove; return 0; }
+#endif
 static void addbot_key(int remove)
 {
     DWORD now = GetTickCount();
     uint32_t count = MEM32(0x56B000);
     char p[MAX_PATH], nm[16];
     int pad;
+    if (addbot_extra(remove)) return;
     if (s_add_pad >= 0) {
         if (!remove && s_add_queue < 3) { s_add_queue++; bot_log("[BOT] add bot: busy with the last one: next in line\n"); add_say("Another bot is on its way"); }
         else { bot_log("[BOT] add bot: still busy with the last one\n"); add_say("One moment: a bot is still joining"); }
@@ -12050,7 +12076,7 @@ static DWORD WINAPI bot_thread(LPVOID arg)
             unsigned id = 0;
             buf[n] = 0;
             if (sscanf(buf, "H2BOT %x %31s", &id, word) != 2 || id == s_net_id) continue;
-            if (s_mode >= 0) {
+            if (s_mode >= 0 && !h2_bot_copy()) {      /* a lobby's extra bots play for themselves: F6 in the player's game would hold them still */
                 int o = order_from_word(word);
                 if (o >= 0) set_order(o, "key on the other PC");
             }
