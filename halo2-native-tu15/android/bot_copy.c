@@ -19,11 +19,14 @@ int main(void)
     const char *lib = getenv("H2_BOT_COPY_LIB"), *share = getenv("H2_BOT_COPY_FD");
     int keep = share ? atoi(share) : -1;
     int (*run)(void);
+    sigset_t none;
     void *h;
     DIR *d;
     struct dirent *e;
 
     prctl(PR_SET_PDEATHSIG, SIGKILL);           /* however the player's game ends, this ends with it */
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);      /* the game starts this with every signal held back (run_program) */
     setvbuf(stderr, NULL, _IONBF, 0);
     /* the app's open files and sockets came along; only what the two share stays */
     if ((d = opendir("/proc/self/fd")) != NULL) {

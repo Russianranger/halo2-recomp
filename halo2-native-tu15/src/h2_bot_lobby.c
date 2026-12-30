@@ -24,9 +24,10 @@
 #include "settings.h"
 #else
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
-#include <spawn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/statvfs.h>
@@ -796,20 +797,50 @@ static const char *copy_no_room(DWORD now)
         return "Not enough free storage for more extra bots (1 GB for every four, for as long as they play)";
     return NULL;
 }
+/* Run a program in a process of its own, with these three files as its input, output and errors.
+ * vfork, because a fork of the whole app makes the game stutter; and by hand, not with posix_spawn. Android's puts back every
+ * signal the game catches in the new process, before the program is there. Until then that process shares the game's memory, and
+ * an app's runtime keeps the handlers in just that memory (ART's libsigchain answers sigaction): the game lost its own, and the
+ * next access to an emulated register ended it (AYN Thor, 2026-12-30, the first frame from the first copy). The system does the
+ * same by itself once the program starts, so here the new process takes its files and starts it, and touches nothing else. */
+static __attribute__((noinline)) pid_t run_program(const char *prog, char **argv, char **env, int in, int out, int *why)
+{
+    sigset_t all, old;
+    volatile int err = 0;
+    pid_t p;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);   /* none of the game's handlers may run over there: bot_copy.c takes them back */
+    p = vfork();
+    if (p == 0) {
+        if (dup2(in, 0) == 0 && dup2(out, 1) == 1 && dup2(out, 2) == 2) execve(prog, argv, env);
+        err = errno;
+        _exit(127);
+    }
+    if (p < 0) err = errno;
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    if (p > 0 && err) {                         /* it never became the program */
+        int st;
+        while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+        p = -1;
+    }
+    *why = err;
+    return p;
+}
+static int above_errors(int fd)                 /* a file under a number past those three, closed when the program starts */
+{
+    int n = fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (fd >= 0) close(fd);
+    return n;
+}
+
 /* The app's game is a library (libmain.so), and a copy of it runs in a process of its own: a small program beside the library
  * (android/bot_copy.c) loads it again and calls h2_copy_main. No Java side, window or sound: about 150 MB of memory. */
-#ifndef POSIX_SPAWN_USEVFORK
-#define POSIX_SPAWN_USEVFORK 0x40               /* bionic: without it the whole app is forked first, and the game stutters */
-#endif
 static Proc proc_start(int n, const char *dir, unsigned long *id)
 {
     static char prog[MAX_PATH], lib[MAX_PATH + 32], log[MAX_PATH], name[24];
     char *argv[] = { name, NULL }, **env, *sl;
-    int m = copy_vars(n), k, i, r;
-    posix_spawn_file_actions_t fa;
-    posix_spawnattr_t at;
-    sigset_t none;
-    pid_t p = 0;
+    int m = copy_vars(n), k, i, in, out, why = 0;
+    pid_t p = -1;
     Dl_info me;
     if (!dladdr((void *)&h2_bot_lobby_start, &me) || !me.dli_fname || !strchr(me.dli_fname, '/')) {
         fprintf(stderr, "[BOTS] copy %d: the game's library was not found\n", n);
@@ -829,19 +860,14 @@ static Proc proc_start(int n, const char *dir, unsigned long *id)
     for (i = 0; i < m; i++) env[k++] = s_mine[i];
     env[k++] = lib;
     env[k] = NULL;
-    sigemptyset(&none);
-    posix_spawnattr_init(&at);
-    posix_spawnattr_setsigmask(&at, &none);
-    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_USEVFORK);
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, 1, log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    posix_spawn_file_actions_adddup2(&fa, 1, 2);
-    r = posix_spawn(&p, prog, &fa, &at, argv, env);
-    posix_spawn_file_actions_destroy(&fa);
-    posix_spawnattr_destroy(&at);
+    in = above_errors(open("/dev/null", O_RDONLY | O_CLOEXEC));
+    out = above_errors(open(log, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644));
+    if (in < 0 || out < 0) why = errno;
+    else p = run_program(prog, argv, env, in, out, &why);
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
     free(env);
-    if (r) { fprintf(stderr, "[BOTS] copy %d: %s could not be started (%s)\n", n, prog, strerror(r)); return 0; }
+    if (p <= 0) { fprintf(stderr, "[BOTS] copy %d: %s could not be started (%s)\n", n, prog, strerror(why)); return 0; }
     *id = (unsigned long)p;
     return p;
 }
