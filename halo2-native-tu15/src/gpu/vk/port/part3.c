@@ -2314,6 +2314,21 @@ static const GpuTextureLayout *tex_layout_of(const Nv2aTexture *t, int faces, in
     return memo[h].ok ? &memo[h].l : NULL;
 }
 
+/* A color surface nothing has drawn for two seconds, over memory the CPU has written since: a movie decodes into
+ * the memory of a finished effect's surface. Its record then said "raced" at every picture and each one was
+ * rejected: the title's attract movie stayed a plain grey screen (2026-12-29). The CPU's bytes are the newer ones. */
+static int retire_old_overwritten(Surf *s, const Nv2aTexture *t)
+{
+    if (s == s_cur || !s->gpu_dirty || s_gen - s->write_gen < 120u ||
+        t->color == 0x2E || t->color == 0x2F || t->color == 0x30 || t->color == 0x31)
+        return 0;
+    s->gpu_dirty = 0;
+    s->guest_exact = 0;
+    s->guest_check_gen = 0;
+    s_st.tex_stale_surface++;
+    return 1;
+}
+
 static int color_texture_alias(const Nv2aTexture *t, int cube,
                                const GpuTextureLayout *layout,
                                VkImageView *view)
@@ -2378,6 +2393,8 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
                 ;
             else if (texture_is_non_rt_format(t->color)) {
                 retire_stale_non_rt_overlap(s);
+                continue;
+            } else if (sync == 2 && exact != s && retire_old_overwritten(s, t)) {
                 continue;
             } else if (sync == 2 && s->gpu_dirty && s->wserial && surf_order_enabled() &&
                        !surface_exact_color_alias(s, t, cube)) {
