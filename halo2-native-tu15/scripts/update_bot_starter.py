@@ -8,7 +8,8 @@ FOLDER: a data/bot_memory folder of a machine whose bots have been playing. --hu
 other's as they play, so that one holds the others' too). Kept out, always: names (players' and bots'), the records
 against players and the skill level (_rivals, _challenge, _bots), and anything that isn't a line this script knows
 (also the records before 2026-12-28, 'wrec' and 'team': deaths without the kills; the game ignores them too).
-Lifts (<map>_lifts.txt) go in when they were ridden twice, by any machine.
+Lifts (<map>_lifts.txt) go in when they were ridden twice, by any machine. Steps of the floor map that bots failed at on two
+machines or more (<map>_links.txt, see mp_learn in src/h2_nav_mp.inc) go in as longer ways; the ones already in it stay.
 The game merges a changed starter into what a player's bots already learned (src/h2_bot.c mem_starter).
 """
 import argparse, json, re, sys, urllib.request
@@ -28,6 +29,7 @@ LINES = {   # every line a map file may have in the starter; no free text among 
 LINES = {k: re.compile(k + v) for k, v in LINES.items()}
 MELEE = re.compile('melee' + H * 2 + N * 26)
 LIFT = re.compile('lift' + N * 6)
+LINK = re.compile('(?:bad|ok|is)' + N * 7)
 
 
 def clean(text, name):
@@ -87,6 +89,19 @@ def main():
         if keep:
             (a.out / (name + '_lifts.txt')).write_text(''.join('lift ' + ' '.join('%.2f' % v for v in r) + '\n' for r in keep), newline='\n')
             print(f'{name:18} {len(keep)} lift(s)')
+    for name in MAPS:
+        steps, old = {}, a.out / (name + '_links.txt')
+        for i, (_, t) in enumerate(copies.get(name + '_links', [])):
+            for f in (l.split() for l in t.splitlines() if LINK.fullmatch(l.strip())):
+                v = steps.setdefault(tuple(f[1:7]), {})
+                v[i] = float(f[7]) if f[0] == 'is' else v.get(i, 0) + 4 * float(f[7]) if f[0] == 'bad' else v.get(i, 0) * 0.7
+        keep = {tuple(f[1:7]): int(f[7]) for f in (l.split() for l in old.read_text().splitlines() if LINK.fullmatch(l.strip()))} if old.exists() else {}
+        for k, v in steps.items():
+            v = [x for x in v.values() if x > 4]
+            if len(v) >= 2: keep[k] = min(60, round(sum(v) / len(v) * min(len(v), 3)))
+        if keep:
+            old.write_text(''.join('is %s %d\n' % (' '.join(k), v) for k, v in sorted(keep.items(), key=lambda e: tuple(map(float, e[0])))), newline='\n')
+            print(f'{name:18} {len(keep)} step(s) that go wrong')
 
 
 def head(name):
