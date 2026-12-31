@@ -572,7 +572,7 @@ static void copy_memory(const char *dir)
     snprintf(p, sizeof p, "%s\\*", from);
     if ((h = FindFirstFileA(p, &fd)) == INVALID_HANDLE_VALUE) return;
     do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !strncmp(fd.cFileName, "_floor_", 7)) continue;      /* the scanned floors: all read the player's own */
         snprintf(p, sizeof p, "%s\\%s", from, fd.cFileName);
         snprintf(q, sizeof q, "%s\\%s", to, fd.cFileName);
         CopyFileA(p, q, TRUE);

@@ -464,6 +464,10 @@ every map including the Map Pack), local or over System Link.
   where people fight and ambush. Every version (Windows, Linux, Android and the servers) comes
   with a starter set learned over many matches on 25 maps. When an update brings a newer one,
   it is added once to what your own bots have learned; nothing of theirs is lost.
+- **Finding their way** (after 1.2.8): at the first match on a map the game looks the whole map over beside the
+  match, mostly within seconds, and keeps the result (`data\bot_memory\_floor_<map>_<game type>.bin`; delete it to
+  have that done again). With it the bots walk, jump, take lifts and teleporters and drive on any map, downloaded
+  ones too. Steps that keep going wrong for them count as longer from then on (`<map>_links.txt`).
 - They get harder as you beat them: each bot has a skill level that rises while human players
   out-score it (faster reactions and turns, more strafing and grenades, better aim with
   precision weapons) and eases back when it is far ahead.
